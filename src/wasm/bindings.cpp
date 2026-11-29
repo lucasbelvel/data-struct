@@ -9,6 +9,8 @@ EMSCRIPTEN_KEEPALIVE void init_sandbox(int w, int h) { g_world.loadSandbox(w, h)
 EMSCRIPTEN_KEEPALIVE void init_xor(int a, int b) { g_world.loadXorGate(a != 0, b != 0); }
 EMSCRIPTEN_KEEPALIVE void init_blank_map(int w, int h) { g_world.initBlankMap(w, h); }
 EMSCRIPTEN_KEEPALIVE void init_campaign_level(int level) { g_world.loadCampaignLevel(level); }
+EMSCRIPTEN_KEEPALIVE int start_campaign_from_current(int playerTeamId, int applyLimits) { return g_world.startCampaignFromCurrentMap(playerTeamId, applyLimits != 0); }
+EMSCRIPTEN_KEEPALIVE int get_player_team_id() { return g_world.getPlayerTeamId(); }
 EMSCRIPTEN_KEEPALIVE int get_campaign_level() { return g_world.getCampaignLevel(); }
 EMSCRIPTEN_KEEPALIVE int get_campaign_status() { return g_world.getCampaignStatus(); }
 EMSCRIPTEN_KEEPALIVE void apply_campaign_upgrade(int statIdx) { g_world.applyCampaignUpgrade(statIdx); }
