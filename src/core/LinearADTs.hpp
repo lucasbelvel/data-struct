@@ -302,7 +302,6 @@ public:
 
 /**
  * TDA Pila (LIFO) con cota superior opcional para control de memoria en historial.
- * Aplicacion: Sistema de retroceso (Undo / Rewind) de estados del tablero.
  */
 template <typename T>
 class Stack {
@@ -313,7 +312,6 @@ private:
 public:
     explicit Stack(int limit = 100) : items(16), maxDepth(limit) {}
 
-    // Complejidad temporal: O(1) amortizado; O(maxDepth) si se descarta el elemento mas antiguo
     void push(const T& value) {
         if (items.size() >= maxDepth) {
             for (int i = 1; i < items.size(); ++i) {
@@ -324,20 +322,14 @@ public:
         items.pushBack(value);
     }
 
-    // Complejidad temporal: O(1)
     T pop() {
         T topVal = static_cast<T&&>(items[items.size() - 1]);
         items.popBack();
         return topVal;
     }
 
-    // Complejidad temporal: O(1)
     void clear() { items.clear(); }
-
-    // Complejidad temporal: O(1)
     bool isEmpty() const { return items.isEmpty(); }
-
-    // Complejidad temporal: O(1)
     int size() const { return items.size(); }
 };
 

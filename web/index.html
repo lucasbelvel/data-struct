@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Automata Celular Territorial — Punto Fijo, Arbol N-ario y 60 FPS</title>
+    <title>Automata Celular Territorial — Schelling, Ciudades y Compuertas Logicas</title>
     <style>
         :root {
             --bg-main: #0b1120;
@@ -35,9 +35,9 @@
             align-items: center;
             gap: 0.75rem;
         }
-        header h1 { margin: 0; font-size: 1rem; font-weight: 600; }
+        header h1 { margin: 0; font-size: 0.98rem; font-weight: 600; }
         .header-controls { display: flex; align-items: center; gap: 0.4rem; }
-        .telemetry-strip { font-size: 0.8rem; color: var(--text-muted); display: flex; gap: 1rem; }
+        .telemetry-strip { font-size: 0.79rem; color: var(--text-muted); display: flex; gap: 0.95rem; }
         .telemetry-strip strong { color: var(--text-main); }
 
         main {
@@ -215,7 +215,7 @@
             display: flex;
             flex-direction: column;
             gap: 0.35rem;
-            max-height: 220px;
+            max-height: 240px;
             overflow-y: auto;
         }
         .blueprint-item {
@@ -230,7 +230,7 @@
             cursor: pointer;
         }
         .blueprint-item.selected { border-color: var(--accent); background-color: rgba(59, 130, 246, 0.2); }
-        .team-stats-table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+        .team-stats-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
         .team-stats-table th, .team-stats-table td {
             text-align: left;
             padding: 0.28rem 0.2rem;
@@ -244,21 +244,76 @@
             border: 1px solid var(--border-color);
             border-radius: 4px;
         }
+
+        .overlay-modal {
+            position: fixed; inset: 0; background: rgba(6, 10, 20, 0.92);
+            display: flex; align-items: center; justify-content: center; z-index: 1000;
+        }
+        .overlay-modal.hidden { display: none; }
+        .modal-card {
+            background: var(--bg-panel); border: 1px solid var(--border-color);
+            border-radius: 8px; padding: 1.8rem; width: 460px; max-width: 92vw;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+        }
+        .modal-card h2 { margin-top: 0; font-size: 1.25rem; }
+        .modal-card p { font-size: 0.86rem; color: var(--text-muted); line-height: 1.5; }
+        .campaign-only { display: none; }
+        body.mode-campaign .sandbox-only { display: none !important; }
+        body.mode-campaign .campaign-only { display: flex; }
+        body.mode-campaign .campaign-block { display: flex !important; }
+        .campaign-block { display: none; }
+        .city-banner {
+            position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.95); border: 1px solid #facc15; color: #fef08a;
+            padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.82rem; display: none; gap: 0.75rem; align-items: center;
+        }
+        .city-banner.visible { display: flex; }
     </style>
 </head>
 <body>
+    <div id="mainMenuModal" class="overlay-modal">
+        <div class="modal-card">
+            <h2>Automata Celular Territorial</h2>
+            <p>Seleccione el modo de ejecucion. En el Modo Campana dirigira una unica nacion a 6 FPS (18 FPS en avance rapido) con acciones tacticas, produccion urbana y progresion de estadisticas por niveles. En el Modo Sandbox dispondra del editor completo y configuracion libre de reglas.</p>
+            <div class="grid-2" style="margin-top:1.2rem;">
+                <button id="btnStartCampaign" class="primary" style="padding:0.75rem; font-weight:600;">Modo Campana (Nivel 1)</button>
+                <button id="btnStartSandbox" style="padding:0.75rem; font-weight:600;">Modo Sandbox (Editor)</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="upgradeModal" class="overlay-modal hidden">
+        <div class="modal-card">
+            <h2 id="lblEndTitle">Nivel Completado</h2>
+            <p id="lblEndDesc">Seleccione una estadistica permanente para mejorar su nacion antes de avanzar al siguiente nivel.</p>
+            <div id="upgradeChoices" class="grid-2" style="margin:1rem 0;">
+                <button class="upg-btn" data-stat="0">Defensa Doctrinal (+15%)</button>
+                <button class="upg-btn" data-stat="1">Eficiencia Ofensiva (-tau)</button>
+                <button class="upg-btn" data-stat="2">Equilibrio Urbano (+1.0 P_eq)</button>
+                <button class="upg-btn" data-stat="3">Capacidad Logistica (+4 W_max)</button>
+                <button class="upg-btn" data-stat="4">Expansion Rapida (-Friccion)</button>
+                <button class="upg-btn" data-stat="5">Industria Urbana (+20% Vel.)</button>
+            </div>
+            <button id="btnRetryLevel" class="danger" style="width:100%; display:none;">Reintentar Nivel</button>
+        </div>
+    </div>
+
     <header>
-        <h1>Automata Celular Territorial — Punto Fijo / WASM</h1>
+        <h1>Automata Celular Territorial — Schelling, Ciudades y Compuertas Logicas</h1>
         <div class="header-controls">
-            <button id="btnPlay" class="primary">Iniciar</button>
-            <button id="btnStep">Paso (+1)</button>
-            <button id="btnUndo" title="Atajo: Ctrl+Z">Deshacer</button>
-            <button id="btnRedo" title="Atajo: Ctrl+Y">Rehacer</button>
+            <button id="btnBackMenu">Menu</button>
+            <button id="btnFastForward" class="campaign-only primary">Mantener: 18 FPS</button>
+            <button id="btnPlay" class="primary sandbox-only">Iniciar</button>
+            <button id="btnStep" class="sandbox-only">Paso (+1)</button>
+            <button id="btnUndo" class="sandbox-only" title="Atajo: Ctrl+Z">Deshacer</button>
+            <button id="btnRedo" class="sandbox-only" title="Atajo: Ctrl+Y">Rehacer</button>
             <button id="btnResetView">Ajustar Vista</button>
         </div>
         <div class="telemetry-strip">
+            <span class="campaign-only" style="color:#fde047;">Suministros: <strong id="lblTreasury" style="color:#fef08a;">0</strong>&nbsp;(<span id="lblIncome">+0.0</span>/t)</span>
             <span>Tick: <strong id="lblTick">0</strong></span>
             <span>Naciones: <strong id="lblNations">0</strong></span>
+            <span>Ciudades: <strong id="lblCities">0</strong></span>
             <span>Activas: <strong id="lblActive">0</strong></span>
             <span>Mapa: <strong id="lblDim">0x0</strong></span>
             <span>Zoom: <strong id="lblZoom">100%</strong></span>
@@ -267,14 +322,107 @@
 
     <main>
         <aside>
-            <div class="tabs">
+            <div id="campaignSidebar" class="campaign-block" style="display:none; flex-direction:column; flex:1; min-height:0;">
+                <div class="tabs" style="grid-template-columns: repeat(3, 1fr);">
+                    <button class="camp-subtab-btn tab-btn active" data-ctab="campTabCmd">Mando</button>
+                    <button class="camp-subtab-btn tab-btn" data-ctab="campTabUpg">Mejoras</button>
+                    <button class="camp-subtab-btn tab-btn" data-ctab="campTabStat">Estado</button>
+                </div>
+
+                <div id="campTabCmd" class="camp-subtab-content" style="display:flex; flex-direction:column; gap:0.75rem; padding:0.85rem; overflow-y:auto; flex:1;">
+                    <div class="group">
+                        <div class="group-title">Campana — Nivel <span id="lblCampLevel">1</span> (6 FPS / Shift: 18 FPS)</div>
+                        <p style="font-size:0.74rem; color:var(--text-muted); margin:0 0 0.45rem 0;">
+                            Dirige al Equipo 1 (Azul). Captura todas las ciudades enemigas para vencer.
+                        </p>
+                        <div id="lblCampActionHint" style="font-size:0.76rem; color:#93c5fd;">
+                            Seleccione una accion tactica.
+                        </div>
+                    </div>
+
+                    <div class="group">
+                        <div class="group-title">Acciones Tacticas (Costo en Suministros)</div>
+                        <div class="grid-2" style="margin-bottom:0.45rem;">
+                            <button class="camp-tool active-tool" data-ctool="directed">Enviar Tropas</button>
+                            <button class="camp-tool" data-ctool="city">Fundar Ciudad (60)</button>
+                            <button class="camp-tool" data-ctool="road">Camino T (15)</button>
+                            <button class="camp-tool" data-ctool="fortify">Fortificar F (30)</button>
+                            <button class="camp-tool" data-ctool="aa">Bateria AA (45)</button>
+                            <button class="camp-tool danger" data-ctool="scorch">Tierra Arrasada (10)</button>
+                        </div>
+                        <label>Cantidad relativa de envio (BFS evita muros N)</label>
+                        <select id="selCampSendAmt">
+                            <option value="0">Baja — 15% tropas (Costo: 5 sum.)</option>
+                            <option value="1" selected>Media — 35% tropas (Costo: 12 sum.)</option>
+                            <option value="2">Alta — 60% tropas (Costo: 25 sum.)</option>
+                        </select>
+                    </div>
+
+                    <div class="group">
+                        <div class="group-title">Produccion Urbana (Clic Ciudad -> Objetivo)</div>
+                        <p style="font-size:0.72rem; color:var(--text-muted); margin:0 0 0.4rem 0;">
+                            Enemigos en radio 6 detienen la produccion y el ingreso urbano.
+                        </p>
+                        <select id="selCampUnitType" style="margin-bottom:0.45rem;">
+                            <option value="1">Tanque de Ruptura — 65 sum. (24t)</option>
+                            <option value="2">Avion de Transporte — 55 sum. (22t)</option>
+                            <option value="3">Enviar Bomba — 90 sum. (34t)</option>
+                            <option value="4">Bomba Mejorada — 140 sum. (50t)</option>
+                            <option value="5">Artilleria de Asedio — 75 sum. (28t)</option>
+                            <option value="6">Convoy Ingenieros — 40 sum. (18t)</option>
+                        </select>
+                        <div class="grid-2">
+                            <button class="camp-tool primary" data-ctool="produce">Ordenar Unidad</button>
+                            <button class="camp-tool" data-ctool="cancelProd">Cancelar Ciudad</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="campTabUpg" class="camp-subtab-content" style="display:none; flex-direction:column; gap:0.6rem; padding:0.85rem; overflow-y:auto; flex:1;">
+                    <div class="group-title">Mejorar Estadisticas en Tiempo Real</div>
+                    <p style="font-size:0.74rem; color:var(--text-muted); margin:0;">
+                        Invierta sus suministros acumulados para fortalecer permanentemente su nacion (max. Nivel 5).
+                    </p>
+                    <button class="buy-upg-btn" data-stat="0" style="text-align:left;"></button>
+                    <button class="buy-upg-btn" data-stat="1" style="text-align:left;"></button>
+                    <button class="buy-upg-btn" data-stat="2" style="text-align:left;"></button>
+                    <button class="buy-upg-btn" data-stat="3" style="text-align:left;"></button>
+                    <button class="buy-upg-btn" data-stat="4" style="text-align:left;"></button>
+                    <button class="buy-upg-btn" data-stat="5" style="text-align:left;"></button>
+                </div>
+
+                <div id="campTabStat" class="camp-subtab-content" style="display:none; flex-direction:column; gap:0.75rem; padding:0.85rem; overflow-y:auto; flex:1;">
+                    <div class="group">
+                        <div class="group-title">Renta Economica por Tick</div>
+                        <p style="font-size:0.74rem; color:var(--text-muted); margin:0; line-height:1.5;">
+                            Celda normal: +0.05/t | Tierra fertil (R): +0.25/t | Ciudad productiva (C): +1.50/t
+                        </p>
+                    </div>
+                    <div class="group">
+                        <div class="group-title">Resumen de Facciones</div>
+                        <table class="team-stats-table">
+                            <thead>
+                                <tr><th>Eq.</th><th>Ciud.(P)</th><th>Area</th><th>Tropas</th><th>Sum.</th></tr>
+                            </thead>
+                            <tbody id="campStatsBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="chkCampGraphOverlay">
+                        <label for="chkCampGraphOverlay" style="margin:0;">Mostrar Grafo Territorial</label>
+                    </div>
+                </div>
+            </div>
+
+            
+
+            <div class="tabs sandbox-only">
                 <button class="tab-btn active" data-tab="tabEditor">Editor</button>
                 <button class="tab-btn" data-tab="tabTeams">Equipos</button>
                 <button class="tab-btn" data-tab="tabBlueprints">Plantillas</button>
                 <button class="tab-btn" data-tab="tabTelemetry">Telemetria</button>
             </div>
 
-            <!-- PESTANA 1: EDITOR -->
             <div id="tabEditor" class="tab-content active">
                 <div class="group">
                     <div class="group-title">Velocidad y Lotes (Batch)</div>
@@ -313,6 +461,7 @@
                         <option value="1" selected>Colonizable Normal (H)</option>
                         <option value="2">Transito Estandar (T)</option>
                         <option value="4">Celda Objetivo (O)</option>
+                        <option value="11">Celda Ciudad / Metropoli (C)</option>
                         <option value="6">Fertil / Recurso (R — 2.0x regen)</option>
                         <option value="7">Fortificada / Bastion (F — 2.0x defensa)</option>
                         <option value="8">Pantano (S — 0.5x velocidad/cap)</option>
@@ -337,7 +486,7 @@
                         <input type="range" id="rngGrowthBrush" min="16" max="255" value="64">
                     </div>
 
-                    <label for="selActiveTeamBrush">Equipo activo para sembrar</label>
+                    <label for="selActiveTeamBrush">Equipo activo para sembrar / Ciudad</label>
                     <select id="selActiveTeamBrush"></select>
 
                     <div id="dispatchControls" style="display:none; margin-top:0.5rem;">
@@ -396,9 +545,18 @@
                         <input type="file" id="fileImportInput" accept=".json,.caworld" style="display:none;">
                     </div>
                 </div>
+                <div class="group sandbox-only">
+                    <div class="group-title">Reglas Globales del Mundo</div>
+                    <div class="grid-2" style="margin-bottom:0.4rem;">
+                        <div><label>Radio bloqueo guerra</label><input type="number" id="ruleWarBlock" min="1" max="15" value="6"></div>
+                        <div><label>Radio AA (celdas)</label><input type="number" id="ruleAARad" min="1" max="15" value="5"></div>
+                        <div><label>Autonomia Avion</label><input type="number" id="rulePlaneRange" min="5" max="120" value="30"></div>
+                        <div><label>Max Atrincheramiento</label><input type="number" id="ruleEntrench" min="0" max="200" value="60"></div>
+                    </div>
+                    <button id="btnApplyWorldRules" style="width:100%;">Aplicar Reglas Globales</button>
+                </div>
             </div>
 
-            <!-- PESTANA 2: EQUIPOS -->
             <div id="tabTeams" class="tab-content">
                 <div class="group">
                     <div class="group-title">Gestion de Equipos</div>
@@ -446,29 +604,69 @@
 
                     <div class="grid-2" style="margin-bottom:0.4rem;">
                         <div>
-                            <label>Regen. tropas/tick</label>
-                            <input type="number" id="cfgRegen" step="0.05" min="0" value="0.25">
+                            <label>Equilibrio P_eq (intermedio)</label>
+                            <input type="number" id="cfgEqPop" step="0.5" min="1" max="100" value="5.0">
                         </div>
                         <div>
                             <label>Capacidad max/celda</label>
-                            <input type="number" id="cfgMaxTroops" step="1" min="1" value="10">
+                            <input type="number" id="cfgMaxTroops" step="1" min="1" value="12">
                         </div>
+                    </div>
+
+                    <div style="margin-bottom:0.4rem;">
+                        <label>Tasa de ajuste hacia equilibrio (regen)</label>
+                        <input type="number" id="cfgRegen" step="0.05" min="0" value="0.50">
                     </div>
 
                     <div class="checkbox-row">
                         <input type="checkbox" id="cfgOrganic" checked>
-                        <label for="cfgOrganic" style="margin:0;">Expansion organica determinista (biomas + cohesion)</label>
+                        <label for="cfgOrganic" style="margin:0;">Expansion organica y agregacion de Schelling (radio 2)</label>
+                    </div>
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="cfgAutoCity" checked>
+                        <label for="cfgAutoCity" style="margin:0;">Fundacion automatica de Ciudades (&lt;10% area nacion)</label>
                     </div>
                     <div class="checkbox-row" style="margin-bottom:0.55rem;">
                         <input type="checkbox" id="cfgMultiDir">
                         <label for="cfgMultiDir" style="margin:0;">Difusion multidireccional en T (compuertas XOR)</label>
                     </div>
 
+                                        <div class="group-title" style="margin-top:0.65rem;">Logistica de Transito y Batallas</div>
+                    <div class="grid-2" style="margin-bottom:0.4rem;">
+                        <div>
+                            <label>Tope peloton W_max (0=Logico)</label>
+                            <input type="number" id="cfgTransitMaxW" step="1" min="0" value="16">
+                        </div>
+                        <div>
+                            <label>Saturacion logistica K</label>
+                            <input type="number" id="cfgTransitK" step="2" min="1" value="32">
+                        </div>
+                    </div>
+                    <div class="grid-2" style="margin-bottom:0.4rem;">
+                        <div>
+                            <label>Radio consumo tropas (0-5)</label>
+                            <input type="number" id="cfgSupplyRad" step="1" min="0" max="5" value="2">
+                        </div>
+                        <div>
+                            <label>Umbral sobrecarga/bonus</label>
+                            <input type="number" id="cfgSurgeThresh" step="0.5" min="0" value="8.0">
+                        </div>
+                    </div>
+                    <div class="grid-2" style="margin-bottom:0.45rem;">
+                        <div>
+                            <label>Duracion batalla (ticks)</label>
+                            <input type="number" id="cfgBattleDur" step="1" min="0" max="30" value="3">
+                        </div>
+                        <div>
+                            <label>Letalidad batalla/tick</label>
+                            <input type="number" id="cfgBattleLeth" step="0.05" min="0" max="1" value="0.25">
+                        </div>
+                    </div>
+                    <div style="margin-bottom:0.45rem;"><label>Multiplicador Defensa Doctrinal</label><input type="number" id="cfgDefMult" step="0.1" min="0.25" value="1.0"></div>
                     <button id="btnApplyTeamConfig" class="primary" style="width:100%;">Aplicar Configuracion al Equipo</button>
                 </div>
             </div>
 
-            <!-- PESTANA 3: PLANTILLAS -->
             <div id="tabBlueprints" class="tab-content">
                 <div class="group">
                     <div class="group-title">Estampar y Rotar (Previsualizacion en Cursor)</div>
@@ -477,7 +675,7 @@
                         <button id="btnRotateBp">Rotar 90° (<span id="lblRotation">0°</span>)</button>
                     </div>
                     <p style="font-size:0.75rem; color:var(--text-muted); margin:0;">
-                        Mueva el cursor sobre el mapa para previsualizar la estampa. Pulse <strong>R</strong> para rotar.
+                        Seleccione una compuerta o estructura, active Estampado y mueva el cursor sobre el mapa. Pulse <strong>R</strong> para rotar.
                     </p>
                 </div>
 
@@ -496,18 +694,21 @@
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Catalogo de Plantillas</div>
+                    <div class="group-title">Catalogo de Compuertas y Estructuras</div>
                     <div id="blueprintList" class="blueprint-list"></div>
                 </div>
             </div>
 
-            <!-- PESTANA 4: TELEMETRIA -->
             <div id="tabTelemetry" class="tab-content">
                 <div class="group">
                     <div class="group-title">Visualizacion Topologica</div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkGraphOverlay">
                         <label for="chkGraphOverlay" style="margin:0;">Mostrar Grafo Territorial (Centroides y Fronteras)</label>
+                    </div>
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="chkCityRadius" checked>
+                        <label for="chkCityRadius" style="margin:0;">Mostrar perimetro de administracion urbana al inspeccionar</label>
                     </div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkShowGrid" checked>
@@ -526,7 +727,8 @@
                         <thead>
                             <tr>
                                 <th>Equipo</th>
-                                <th>Naciones</th>
+                                <th>Nac.</th>
+                                <th>Ciud.</th>
                                 <th>Area</th>
                                 <th>Tropas</th>
                             </tr>
@@ -540,12 +742,13 @@
         <section class="viewport">
             <div class="canvas-stage">
                 <canvas id="simCanvas"></canvas>
+                <div id="cityPauseBanner" class="city-banner"><span>Simulacion pausada: haga clic en una celda candidata resaltada en verde para fundar una Ciudad.</span><button id="btnCancelCityFound">Cancelar</button></div>
                 <div class="minimap-wrapper">
                     <canvas id="minimapCanvas" width="180" height="135"></canvas>
                 </div>
             </div>
 
-            <div class="timeline-dock">
+            <div class="timeline-dock sandbox-only">
                 <div class="timeline-header">
                     <span><strong>Arbol N-ario de Historial (Linea de Tiempo)</strong> — Haga clic en cualquier nodo para saltar de rama</span>
                     <span id="lblTreeNodes">Nodos: 1</span>

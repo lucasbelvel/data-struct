@@ -49,27 +49,20 @@ struct HistoryNode {
           deltas(4) {}
 };
 
-/**
- * TDA Arbol N-ario de Historial.
- * Permite retroceder, rehacer y saltar a cualquier rama temporal mediante busqueda de Ancestro Comun Mas Bajo (LCA).
- */
 template <typename CellT>
 class HistoryTree {
 private:
     DynamicArray<HistoryNode<CellT>*> nodeById;
     HistoryNode<CellT>* currentNode;
 
-    // Estado de transaccion atomica en curso
     bool inTransaction;
     int pendingKind;
     DynamicArray<CellDelta<CellT>> pendingDeltas;
-    DynamicArray<int> touchedPos;     // Mapea cellIndex -> indice en pendingDeltas (-1 si no tocada)
-    DynamicArray<int> touchedIndices; // Lista de celdas tocadas para limpieza en O(k)
+    DynamicArray<int> touchedPos;
+    DynamicArray<int> touchedIndices;
 
-    // Bufer plano para visualizacion del arbol en JavaScript: [id, parentId, tick, kind, isCurrent]
     DynamicArray<int32_t> flatExportBuf;
 
-    // Complejidad temporal: O(N), donde N es el numero total de nodos del arbol
     void freeAllNodes() {
         for (int i = 0; i < nodeById.size(); ++i) {
             delete nodeById[i];
@@ -78,7 +71,6 @@ private:
         currentNode = nullptr;
     }
 
-    // Complejidad temporal: O(k), donde k es el numero de celdas modificadas en la transaccion
     void clearTouched() {
         for (int i = 0; i < touchedIndices.size(); ++i) {
             touchedPos[touchedIndices[i]] = -1;
@@ -87,7 +79,6 @@ private:
         pendingDeltas.clear();
     }
 
-    // Complejidad temporal: O(N)
     void rebuildExportBuffer() {
         flatExportBuf.clear();
         int curId = currentNode ? currentNode->id : -1;
@@ -110,12 +101,10 @@ public:
     HistoryTree(const HistoryTree&) = delete;
     HistoryTree& operator=(const HistoryTree&) = delete;
 
-    // Complejidad temporal: O(N)
     ~HistoryTree() {
         freeAllNodes();
     }
 
-    // Reinicia el arbol con una nueva raiz para un tablero de tamano gridSize. Complejidad: O(N + V).
     void reset(int gridSize, int initialTick = 0) {
         freeAllNodes();
         inTransaction = false;
@@ -130,7 +119,6 @@ public:
         rebuildExportBuffer();
     }
 
-    // Inicia una transaccion atomica. Complejidad: O(1).
     void beginTransaction(int kind) {
         if (inTransaction) {
             clearTouched();
@@ -139,7 +127,6 @@ public:
         pendingKind = kind;
     }
 
-    // Registra la modificacion de una celda preservando su estado inicial original. Complejidad: O(1) amortizado.
     void recordChange(int cellIndex, const CellT& before, const CellT& after) {
         if (!inTransaction || cellIndex < 0 || cellIndex >= touchedPos.size()) return;
         int pos = touchedPos[cellIndex];
@@ -152,7 +139,6 @@ public:
         }
     }
 
-    // Consolida la transaccion en un nuevo nodo hijo sin eliminar ramas hermanas. Complejidad: O(k + N).
     bool commitTransaction(int newTick) {
         if (!inTransaction || !currentNode) return false;
         inTransaction = false;
@@ -181,7 +167,6 @@ public:
         return true;
     }
 
-    // Deshacer (subir al padre en el arbol). Complejidad: O(k_nodo + N).
     bool undo(DynamicArray<CellT>& grid, int& outTick) {
         if (!currentNode || !currentNode->parent) return false;
 
@@ -203,7 +188,6 @@ public:
         return true;
     }
 
-    // Rehacer (descender por el ultimo hijo activo). Complejidad: O(k_nodo + N).
     bool redo(DynamicArray<CellT>& grid, int& outTick) {
         if (!currentNode || currentNode->children.isEmpty()) return false;
 
@@ -224,8 +208,6 @@ public:
         return true;
     }
 
-    // Salto directo a cualquier nodo del arbol usando el Ancestro Comun Mas Bajo (LCA).
-    // Complejidad temporal: O(dist(u, v) * k_promedio + N).
     bool jumpToNode(int targetId, DynamicArray<CellT>& grid, int& outTick) {
         if (!currentNode || targetId < 0 || targetId >= nodeById.size()) return false;
         HistoryNode<CellT>* target = nodeById[targetId];
@@ -252,7 +234,6 @@ public:
             b = b->parent;
         }
 
-        // Revertir desde el nodo actual hasta el LCA
         for (int i = 0; i < upPath.size(); ++i) {
             HistoryNode<CellT>* n = upPath[i];
             for (int j = n->deltas.size() - 1; j >= 0; --j) {
@@ -260,7 +241,6 @@ public:
             }
         }
 
-        // Avanzar desde el LCA hasta el nodo destino
         for (int i = downPath.size() - 1; i >= 0; --i) {
             HistoryNode<CellT>* n = downPath[i];
             for (int j = 0; j < n->deltas.size(); ++j) {
