@@ -278,6 +278,12 @@
             <div class="grid-2" style="margin-top:1.2rem;">
                 <button id="btnStartCampaign" class="primary" style="padding:0.75rem; font-weight:600;">Modo Campana (Nivel 1)</button>
                 <button id="btnStartSandbox" style="padding:0.75rem; font-weight:600;">Modo Sandbox (Editor)</button>
+                <div class="menu-card">
+                    <h3>Modo Survival (Islas)</h3>
+                    <p>Defiende una isla generada proceduralmente mediante semilla contra oleadas crecientes.</p>
+                    <input type="number" id="inpSurvivalSeed" value="2026" min="1" max="999999" style="width:100%; margin-bottom:0.45rem;" placeholder="Semilla numerica">
+                    <button id="btnStartSurvival" class="primary" style="width:100%;">Iniciar Survival</button>
+                </div>
             </div>
         </div>
     </div>
@@ -348,9 +354,20 @@
                             <button class="camp-tool" data-ctool="road">Camino T (15)</button>
                             <button class="camp-tool" data-ctool="fortify">Fortificar F (30)</button>
                             <button class="camp-tool" data-ctool="aa">Bateria AA (45)</button>
-                            <button class="camp-tool danger" data-ctool="scorch">Tierra Arrasada (10)</button>
+                            <button class="camp-tool danger" data-ctool="scorch">Tierra Arrasada (20)</button>
                         </div>
-                        <label>Cantidad relativa de envio (BFS evita muros N)</label>
+                        <button class="camp-tool primary" data-ctool="invade" style="width:100%; margin-bottom:0.45rem;">Invadir en Direccion (35 sum. — 35t)</button>
+                        <div class="row" style="margin-bottom:0.45rem;">
+                            <label style="margin:0; white-space:nowrap;">Direccion invasion:</label>
+                            <select id="selCampInvadeDir">
+                                <option value="0">Arriba</option>
+                                <option value="1">Izquierda</option>
+                                <option value="2">Abajo</option>
+                                <option value="3" selected>Derecha</option>
+                            </select>
+                        </div>
+                        <div id="lblInvasionStatus" style="font-size:0.74rem; color:#fde047; margin-bottom:0.45rem;"></div>
+                        <label>Cantidad relativa de envio (Cabeza de playa)</label>
                         <select id="selCampSendAmt">
                             <option value="0">Baja — 15% tropas (Costo: 5 sum.)</option>
                             <option value="1" selected>Media — 35% tropas (Costo: 12 sum.)</option>

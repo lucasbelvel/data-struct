@@ -1879,6 +1879,10 @@ function handleCampaignClick(cell) {
     } else if (campAction === "aa") {
         const ok = Module._cmd_build_aa(cell.x, cell.y, 1);
         hint.textContent = ok ? "Bateria Antiaerea desplegada." : "Seleccione una celda propia sin AA (costo: 8 tropas).";
+    } else if (campAction === "invade") {
+        const dir = Number(document.getElementById("selCampInvadeDir").value);
+        const ok = Module._cmd_start_invasion(cell.x, cell.y, dir);
+        hint.textContent = ok ? "Ofensiva direccional iniciada: su poblacion avanza hacia el frente." : "Seleccione una celda propia (requiere 35 suministros).";
     } else if (campAction === "scorch") {
         const ok = Module._cmd_scorched_earth(cell.x, cell.y, 1);
         hint.textContent = ok ? "Tierra arrasada aplicada; enemigos cercanos desorganizados." : "Seleccione una celda propia para sacrificar.";
@@ -1922,6 +1926,12 @@ function refreshCampaignEconomyAndUpgradesUI() {
     const elI = document.getElementById("lblIncome");
     if (elT) elT.textContent = Math.floor(treas).toString();
     if (elI) elI.textContent = `+${inc.toFixed(1)}`;
+    const invEl = document.getElementById("lblInvasionStatus");
+    if (invEl && Module._get_team_invasion_ticks) {
+        const pT = Module._get_player_team_id ? Module._get_player_team_id() : 1;
+        const remInv = Module._get_team_invasion_ticks(pT);
+        invEl.textContent = remInv > 0 ? `Invasion direccional activa: ${remInv} ticks restantes` : "";
+    }
 
     document.querySelectorAll(".buy-upg-btn").forEach(btn => {
         const s = Number(btn.dataset.stat);
@@ -1995,3 +2005,31 @@ function renderCampaignAimPreview() {
         ctx.restore();
     }
 }
+
+
+function startSurvivalUI() {
+    stopSimulation();
+    const seedEl = document.getElementById("inpSurvivalSeed");
+    const seed = seedEl ? (Number(seedEl.value) >>> 0) : 2026;
+    appGameMode = "campaign";
+    document.body.classList.add("mode-campaign");
+    document.getElementById("mainMenuModal").classList.add("hidden");
+    document.getElementById("upgradeModal").classList.add("hidden");
+    document.getElementById("lblCampLevel").textContent = `Survival #${seed}`;
+    const lblPT = document.getElementById("lblCampPlayerTeam");
+    if (lblPT) lblPT.textContent = "1";
+    Module._init_survival(seed);
+    campOriginCell = null;
+    campCityPaused = false;
+    document.getElementById("cityPauseBanner").classList.remove("visible");
+    telemetryHistory = [];
+    refreshTeamSelectors();
+    resizeCanvas();
+    resetCamera();
+    updateUpgradesSummary();
+    recordTelemetryPoint();
+    renderAll();
+    startSimulation();
+}
+
+function startSurvivalModeUI(){stopSimulation();const s=document.getElementById("inpSurvivalSeed");const seed=s?(Number(s.value)>>>0):1337;Module._init_survival_map(seed);appGameMode="campaign";document.body.classList.add("mode-campaign");document.getElementById("mainMenuModal").classList.add("hidden");document.getElementById("upgradeModal").classList.add("hidden");document.getElementById("lblCampLevel").textContent=`Survival (#${seed})`;const l=document.getElementById("lblCampPlayerTeam");if(l)l.textContent="1";campOriginCell=null;campCityPaused=false;document.getElementById("cityPauseBanner").classList.remove("visible");telemetryHistory=[];refreshTeamSelectors();resizeCanvas();resetCamera();updateUpgradesSummary();recordTelemetryPoint();renderAll();startSimulation();}

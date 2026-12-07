@@ -9,6 +9,8 @@ EMSCRIPTEN_KEEPALIVE void init_sandbox(int w, int h) { g_world.loadSandbox(w, h)
 EMSCRIPTEN_KEEPALIVE void init_xor(int a, int b) { g_world.loadXorGate(a != 0, b != 0); }
 EMSCRIPTEN_KEEPALIVE void init_blank_map(int w, int h) { g_world.initBlankMap(w, h); }
 EMSCRIPTEN_KEEPALIVE void init_campaign_level(int level) { g_world.loadCampaignLevel(level); }
+EMSCRIPTEN_KEEPALIVE void init_survival(uint32_t seed) { g_world.loadSurvival(seed); }
+EMSCRIPTEN_KEEPALIVE int get_action_cooldown(int teamId, int actionIdx) { return g_world.getActionCooldown(teamId, actionIdx); }
 EMSCRIPTEN_KEEPALIVE int start_campaign_from_current(int playerTeamId, int applyLimits) { return g_world.startCampaignFromCurrentMap(playerTeamId, applyLimits != 0); }
 EMSCRIPTEN_KEEPALIVE int get_player_team_id() { return g_world.getPlayerTeamId(); }
 EMSCRIPTEN_KEEPALIVE int get_campaign_level() { return g_world.getCampaignLevel(); }
@@ -27,6 +29,11 @@ EMSCRIPTEN_KEEPALIVE int cmd_build_road(int x, int y, int teamId) { return g_wor
 EMSCRIPTEN_KEEPALIVE int cmd_fortify_cell(int x, int y, int teamId) { return g_world.cmdFortifyCell(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_build_aa(int x, int y, int teamId) { return g_world.cmdBuildAA(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_scorched_earth(int x, int y, int teamId) { return g_world.cmdScorchedEarth(x, y, teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int cmd_start_invasion(int x, int y, int dir) { return g_world.cmdStartInvasion(x, y, dir) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_ticks(int teamId) { return g_world.getTeamInvasionTicks(teamId); }
+EMSCRIPTEN_KEEPALIVE float get_team_treasury_cap(int teamId) { return g_world.getTeamTreasuryCap(teamId); }
+EMSCRIPTEN_KEEPALIVE void init_survival_map(uint32_t seed) { g_world.loadSurvivalMap(seed); }
+EMSCRIPTEN_KEEPALIVE int get_survival_wave() { return g_world.getSurvivalWave(); }
 EMSCRIPTEN_KEEPALIVE void compute_city_candidates(int teamId) { g_world.computeCityCandidatesForTeam(teamId); }
 EMSCRIPTEN_KEEPALIVE int32_t* get_city_candidates_ptr() { return g_world.getCityCandidatesPtr(); }
 EMSCRIPTEN_KEEPALIVE int get_city_candidate_count() { return g_world.getCityCandidateCount(); }
