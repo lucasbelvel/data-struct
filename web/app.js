@@ -1,2656 +1,741 @@
-/*
- * Archivo: web/app.js
- * Proposito: Renderizador acelerado via ImageData/OffscreenCanvas, arquitectura de interfaz
- *            separada por modo (Menu, Sandbox, Campana, Survival), paletas de acciones
- *            dedicadas, catalogo de compuertas logicas y arbol N-ario interactivo.
- */
-
-const DIR_LABELS = ["Arriba", "Izquierda", "Abajo", "Derecha"];
-const TERRAIN_NAMES = [
-    "No habitable (N)",
-    "Colonizable (H)",
-    "Transito (T)",
-    "Objetivo (O)",
-    "Fertil / Recurso (R)",
-    "Fortificada / Bastion (F)",
-    "Pantano (S)",
-    "Corriente / Diodo (W)",
-    "Ciudad / Metropoli (C)",
-    "Selva Pantanosa (J)"
+const TERRAIN_NAMES = ["Mar", "Pradera", "Tierra Fertil", "Cordillera", "Yacimiento", "Pantanal", "Costa / Puerto", "Ciudad", "Bastion"];
+const ARCH_NAMES = ["Jugador", "Hegemon Expansivo", "Punta de Lanza", "Corsario Oportunista"];
+const DECREES = [
+  { id: 0, name: "Punta de Lanza", desc: "+30% ataque en nacion pequena y mayor concentracion; -20% suelo ofensivo en imperios." },
+  { id: 1, name: "Memoria de Asedio", desc: "Asedio urbano escala al 75% de Veterania y +50% XP por ciudad; -25% regeneracion no urbana." },
+  { id: 2, name: "Hegemonia Agraria", desc: "Duplica regeneracion en Tierras Fertiles y baja umbral vulnerable al 8%; -20% flujo global." },
+  { id: 3, name: "Bastion de Piedra", desc: "+40% defensa en Cordilleras y Ciudades y mitad de desgaste en Pantanales; -25% presion fronteriza." },
+  { id: 4, name: "Corsarios de Flanco", desc: "Mitad de recarga de Incursion y doble Ruptura de Suministro; -25% defensa en costas propias." },
+  { id: 5, name: "Logistica de Choque", desc: "Transferencia al 65% y sin friccion en celdas aliadas; guarnicion residual cero en Asalto." },
+  { id: 6, name: "Economia de Guerra", desc: "+60% capital en Yacimientos y -15% costo de mejoras; incursiones no convierten tropas." },
+  { id: 7, name: "Tierra Arrasada", desc: "Enemigos pierden 20% adicional al conquistarte; tus conquistas pierden 15% de tropa residual." }
 ];
 
-const UPGRADE_LABELS = [
-    "Defensa Doctrinal (+15%)",
-    "Eficiencia Ofensiva (-tau)",
-    "Equilibrio Urbano (+1 P_eq)",
-    "Tope Logistico (+4 W_max)",
-    "Expansion Rapida (-Friccion)",
-    "Industria Urbana (+20% Vel.)"
-];
+const SAVE_KEY = "dominio_celular_survival_v1";
+const CAMP_KEY = "dominio_celular_campaign_v1";
 
-const STORAGE_SCENARIOS_KEY = "ca_territorial_scenarios_v4";
-const STORAGE_BLUEPRINTS_KEY = "ca_territorial_blueprints_v4";
+let appReady = false;
+let screenState = "mainMenu";
+let prevScreenForGuide = "mainMenu";
+let paused = false;
+let speed3x = false;
+let activeIntervention = 0; // 0=none, 1=incursion, 2=fortify, 3=scorch
 
-const offscreenCanvas = document.createElement("canvas");
-const offscreenCtx = offscreenCanvas.getContext("2d");
-let offscreenImageData = null;
-let lastUploadedVersion = -1;
-let lastUploadedW = 0;
-let lastUploadedH = 0;
-
-let appGameMode = "menu"; // "menu" | "sandbox" | "campaign" | "survival"
-let currentSurvivalSeed = 2026;
-let isRunning = false;
-let animFrameId = null;
-let lastFrameTime = 0;
-let camZoom = 10;
-let camPanX = 20;
-let camPanY = 20;
-
-let activeTool = "brush";
-let campFastForward = false;
-let campAction = "directed";
-let campOriginCell = null;
-let campCityPaused = false;
-
-let isPointerDown = false;
-let isPanning = false;
-let spacePressed = false;
-let panStartScreen = { x: 0, y: 0 };
-let panStartCam = { x: 0, y: 0 };
-let dragStartCell = null;
-let lastBrushCell = null;
+// Camara
+let camX = 0, camY = 0, camZoom = 10;
+let isPanning = false, panStartX = 0, panStartY = 0;
+let isDraggingLeft = false, dragStartCell = null, dragCurCell = null;
 let hoverCell = null;
 
-let blueprints = [];
-let selectedBlueprintIdx = 0;
-let blueprintRotation = 0;
-let capturedRegion = null;
+// Estado de Survival
+let survivalRun = null;
+let campaignProgress = JSON.parse(localStorage.getItem(CAMP_KEY) || '{"unlocked":1,"completed":[],"skipped":[]}');
+let tutorialStep = 0;
 
-let telemetryHistory = [];
-const MAX_HISTORY_POINTS = 120;
-let timelineNodePositions = [];
-
-const canvas = document.getElementById("simCanvas");
+const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
-const minimapCanvas = document.getElementById("minimapCanvas");
-const miniCtx = minimapCanvas.getContext("2d");
-const telemetryCanvas = document.getElementById("telemetryCanvas");
-const telCtx = telemetryCanvas.getContext("2d");
-const timelineCanvas = document.getElementById("timelineCanvas");
-const timeCtx = timelineCanvas.getContext("2d");
+const miniCanvas = document.getElementById("minimapCanvas");
+const miniCtx = miniCanvas.getContext("2d");
+const offCanvas = document.createElement("canvas");
+const offCtx = offCanvas.getContext("2d");
 
-const lblModeBadge = document.getElementById("lblModeBadge");
-const lblTick = document.getElementById("lblTick");
-const lblNations = document.getElementById("lblNations");
-const lblCities = document.getElementById("lblCities");
-const lblTacticalCities = document.getElementById("lblTacticalCities");
-const lblActive = document.getElementById("lblActive");
-const lblDim = document.getElementById("lblDim");
-const lblZoom = document.getElementById("lblZoom");
-const lblInspector = document.getElementById("lblInspector");
-const lblInspectorKeys = document.getElementById("lblInspectorKeys");
-const btnPlay = document.getElementById("btnPlay");
-const btnTacticalPause = document.getElementById("btnTacticalPause");
-
-function isTacticalMode() {
-    return appGameMode === "campaign" || appGameMode === "survival";
-}
-
-function getPlayerTeamId() {
-    return Module._get_player_team_id ? (Module._get_player_team_id() || 1) : 1;
-}
-
-function rgbaIntToHex(rgba) {
-    const r = rgba & 255;
-    const g = (rgba >>> 8) & 255;
-    const b = (rgba >>> 16) & 255;
-    return "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
-}
-
-function hexToRgb(hex) {
-    const clean = hex.replace("#", "");
-    return {
-        r: parseInt(clean.slice(0, 2), 16) || 0,
-        g: parseInt(clean.slice(2, 4), 16) || 0,
-        b: parseInt(clean.slice(4, 6), 16) || 0
-    };
-}
-
-function getTeamHexColor(teamId) {
-    return rgbaIntToHex(Module._get_team_color_rgba(teamId) >>> 0);
-}
-
-function setAppMode(mode) {
-    appGameMode = mode;
-    document.body.dataset.mode = mode;
-    closeTacticalDrawers();
-    campOriginCell = null;
-    campCityPaused = false;
-    campFastForward = false;
-    document.getElementById("cityPauseBanner").classList.remove("visible");
-
-    if (mode === "sandbox") {
-        lblModeBadge.textContent = "Sandbox";
-        lblInspectorKeys.textContent = "Rueda: Zoom | Espacio+Arrastrar: Mover | Ctrl+Z/Y: Historial | R: Rotar";
-    } else if (mode === "campaign") {
-        lblInspectorKeys.textContent = "1-9: Acciones | Shift: 18 FPS | Clic der. / Esc: Cancelar o limpiar cola | Espacio+Arrastrar: Mover";
-    } else if (mode === "survival") {
-        lblInspectorKeys.textContent = "1-9: Acciones | Shift: 18 FPS | Clic der. / Esc: Cancelar o limpiar cola | Espacio+Arrastrar: Mover";
-    } else {
-        lblModeBadge.textContent = "Menu";
-    }
-}
-
-function closeTacticalDrawers() {
-    const dUpg = document.getElementById("drawerUpgrades");
-    const dStat = document.getElementById("drawerStats");
-    const bUpg = document.getElementById("btnToggleUpgrades");
-    const bStat = document.getElementById("btnToggleStats");
-    if (dUpg) dUpg.classList.add("hidden");
-    if (dStat) dStat.classList.add("hidden");
-    if (bUpg) bUpg.classList.remove("drawer-open");
-    if (bStat) bStat.classList.remove("drawer-open");
-}
-
-function toggleTacticalDrawer(which) {
-    const dUpg = document.getElementById("drawerUpgrades");
-    const dStat = document.getElementById("drawerStats");
-    const bUpg = document.getElementById("btnToggleUpgrades");
-    const bStat = document.getElementById("btnToggleStats");
-    const targetDrawer = which === "upgrades" ? dUpg : dStat;
-    const targetBtn = which === "upgrades" ? bUpg : bStat;
-    const wasHidden = targetDrawer.classList.contains("hidden");
-    closeTacticalDrawers();
-    if (wasHidden) {
-        targetDrawer.classList.remove("hidden");
-        targetBtn.classList.add("drawer-open");
-        refreshTacticalHUD();
-    }
-}
-
-function parseAsciiBlueprint(name, rows, builtin = true) {
-    const h = rows.length;
-    const w = rows[0].length;
-    const cells = [];
-    for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const ch = rows[y][x];
-            let terrain = 0, teamId = 0, troopsFP = 0, growth = 64, flowDir = 3;
-            if (ch === "H") terrain = 1;
-            else if (ch === "T") terrain = 2;
-            else if (ch === "O") terrain = 3;
-            else if (ch === "R") { terrain = 4; growth = 112; }
-            else if (ch === "F") terrain = 5;
-            else if (ch === "S") terrain = 6;
-            else if (ch === "C") { terrain = 8; teamId = 1; troopsFP = 4096; }
-            else if (ch === ">") { terrain = 7; flowDir = 3; }
-            else if (ch === "<") { terrain = 7; flowDir = 1; }
-            else if (ch === "^") { terrain = 7; flowDir = 0; }
-            else if (ch === "v") { terrain = 7; flowDir = 2; }
-            else if (ch === "A") { terrain = 1; teamId = 1; troopsFP = 1024; }
-            else if (ch === "B") { terrain = 1; teamId = 2; troopsFP = 1024; }
-            cells.push({ dx: x, dy: y, terrain, teamId, troopsFP, growth, flowDir });
-        }
-    }
-    return { name, width: w, height: h, cells, builtin };
-}
-
-function initBlueprints() {
-    const defaults = [
-        parseAsciiBlueprint("Compuerta XOR (9x9)", [
-            "AHHNNNNNN",
-            "AHHTTNNNN",
-            "AHHNTNNNN",
-            "NNNNTNNNN",
-            "NNNHTTTON",
-            "NNNNTNNNN",
-            "BHHNTNNNN",
-            "BHHTTNNNN",
-            "BHHNNNNNN"
-        ]),
-        parseAsciiBlueprint("Compuerta OR — Equipo A (9x9)", [
-            "AHHNNNNNN",
-            "AHHTTNNNN",
-            "AHHNTNNNN",
-            "NNNNTNNNN",
-            "NNNNHTTON",
-            "NNNNTNNNN",
-            "AHHNTNNNN",
-            "AHHTTNNNN",
-            "AHHNNNNNN"
-        ]),
-        parseAsciiBlueprint("Compuerta AND — Equipo A (10x11)", [
-            "AHHNNNNNNN",
-            "AHHTTNNNNN",
-            "AHHNTNNNNN",
-            "NNNNTNNNNN",
-            "NNNNTBOOON",
-            "NNNNTNNNNN",
-            "AHHNTNNNNN",
-            "AHHTTNNNNN",
-            "AHHNNBBBNN",
-            "NNNNNBBBNN",
-            "NNNNNBBBNN"
-        ]),
-        parseAsciiBlueprint("Compuerta NOT — Equipo A (9x6)", [
-            "AHHHNNNNN",
-            "AHHHvNNNN",
-            "AHHHvNNNN",
-            "NNNNvNNNN",
-            "AAAH>>>>O",
-            "NNNNNNNNN"
-        ]),
-        parseAsciiBlueprint("Compuerta NAND — Equipo A (15x11)", [
-            "AHHNNNNNNNNNNNN",
-            "AHHTTNNNNNNNNNN",
-            "AHHNTNNNNNNNNNN",
-            "NNNNTNNNNNNNNNN",
-            "NNNNTBHHvNNNNNN",
-            "NNNNTNNNvNNNNNN",
-            "AHHNTNNNvNNNNNN",
-            "AHHTTNNNvNNNNNN",
-            "AHHNNBBBNNNNNNN",
-            "NNNNNBBBAAAH>>O",
-            "NNNNNBBBNNNNNNN"
-        ]),
-        parseAsciiBlueprint("Compuerta NOR — Equipo A (14x11)", [
-            "AHHNNNNNNNNNNN",
-            "AHHTTNNNNNNNNN",
-            "AHHNTNNNNNNNNN",
-            "NNNNTNNNNNNNNN",
-            "NNNNHHHvNNNNNN",
-            "NNNNTNNvNNNNNN",
-            "AHHNTNNvNNNNNN",
-            "AHHTTNNvNNNNNN",
-            "AHHNNNNvNNNNNN",
-            "NNNNNNNAAAH>>O",
-            "NNNNNNNNNNNNNN"
-        ]),
-        parseAsciiBlueprint("Reloj Generador con Diodo (6x3)", [
-            "AHHNNN",
-            "AHHT>>",
-            "AHHNNN"
-        ]),
-        parseAsciiBlueprint("Cruce Ortogonal Lineal (5x5)", [
-            "NNTNN",
-            "NNTNN",
-            "TTTTT",
-            "NNTNN",
-            "NNTNN"
-        ]),
-        parseAsciiBlueprint("Metropoli Fortificada (5x5)", [
-            "FFFFF",
-            "FRRRF",
-            "FRCRF",
-            "FRRRF",
-            "FFFFF"
-        ])
-    ];
-
-    let custom = [];
-    try {
-        const raw = localStorage.getItem(STORAGE_BLUEPRINTS_KEY);
-        if (raw) custom = JSON.parse(raw);
-    } catch (_) {}
-
-    blueprints = [...defaults, ...custom];
-    renderBlueprintList();
-}
-
-function saveCustomBlueprints() {
-    localStorage.setItem(STORAGE_BLUEPRINTS_KEY, JSON.stringify(blueprints.filter(bp => !bp.builtin)));
-}
-
-function rotateDirClockwise(dir, rot) {
-    const cw = [3, 0, 1, 2];
-    let d = dir & 3;
-    for (let i = 0; i < rot; i++) d = cw[d];
-    return d;
-}
-
-function getRotatedBlueprintCells(bp, rot) {
-    const bw = bp.width;
-    const bh = bp.height;
-    const outW = (rot % 2 === 0) ? bw : bh;
-    const outH = (rot % 2 === 0) ? bh : bw;
-    const cells = bp.cells.map(c => {
-        let rx = c.dx, ry = c.dy;
-        if (rot === 1) { rx = bh - 1 - c.dy; ry = c.dx; }
-        else if (rot === 2) { rx = bw - 1 - c.dx; ry = bh - 1 - c.dy; }
-        else if (rot === 3) { rx = c.dy; ry = bw - 1 - c.dx; }
-        return {
-            dx: rx,
-            dy: ry,
-            terrain: c.terrain,
-            teamId: c.teamId,
-            troopsFP: c.troopsFP || 1024,
-            growth: c.growth || 64,
-            flowDir: rotateDirClockwise(c.flowDir || 0, rot)
-        };
-    });
-    return { width: outW, height: outH, cells };
-}
-
-function renderBlueprintList() {
-    const container = document.getElementById("blueprintList");
-    container.innerHTML = "";
-    blueprints.forEach((bp, idx) => {
-        const div = document.createElement("div");
-        div.className = "blueprint-item" + (idx === selectedBlueprintIdx ? " selected" : "");
-        const span = document.createElement("span");
-        span.textContent = `${bp.name} (${bp.width}x${bp.height})`;
-        div.appendChild(span);
-
-        if (!bp.builtin) {
-            const delBtn = document.createElement("button");
-            delBtn.textContent = "X";
-            delBtn.className = "danger";
-            delBtn.style.padding = "0.12rem 0.35rem";
-            delBtn.onclick = (e) => {
-                e.stopPropagation();
-                blueprints.splice(idx, 1);
-                if (selectedBlueprintIdx >= blueprints.length) selectedBlueprintIdx = 0;
-                saveCustomBlueprints();
-                renderBlueprintList();
-            };
-            div.appendChild(delBtn);
-        }
-
-        div.onclick = () => {
-            selectedBlueprintIdx = idx;
-            setActiveTool("stamp");
-            renderBlueprintList();
-            renderAll();
-        };
-        container.appendChild(div);
-    });
-}
-
-function syncOffscreenTextureIfNeeded() {
-    const w = Module._get_width();
-    const h = Module._get_height();
-    const ver = Module._get_render_version() >>> 0;
-
-    if (w <= 0 || h <= 0) return false;
-
-    if (w !== lastUploadedW || h !== lastUploadedH) {
-        offscreenCanvas.width = w;
-        offscreenCanvas.height = h;
-        offscreenImageData = offscreenCtx.createImageData(w, h);
-        lastUploadedW = w;
-        lastUploadedH = h;
-        lastUploadedVersion = -1;
-    }
-
-    if (ver !== lastUploadedVersion) {
-        const ptr = Module._get_pixel_buffer();
-        const bytes = new Uint8ClampedArray(Module.HEAPU8.buffer, ptr, w * h * 4);
-        offscreenImageData.data.set(bytes);
-        offscreenCtx.putImageData(offscreenImageData, 0, 0);
-        lastUploadedVersion = ver;
-        return true;
-    }
-    return false;
-}
+window.Module = {
+  onRuntimeInitialized() {
+    appReady = true;
+    Module._init_idle_demo();
+    fitCamera();
+    resizeCanvas();
+    refreshCampaignUI();
+    refreshSurvivalScreen();
+    requestAnimationFrame(mainLoop);
+  }
+};
 
 function resizeCanvas() {
-    const stage = canvas.parentElement;
-    if (!stage) return;
-    canvas.width = stage.clientWidth;
-    canvas.height = stage.clientHeight;
-    renderAll();
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
 }
+window.addEventListener("resize", resizeCanvas);
 
-function resetCamera() {
-    const w = Module._get_width();
-    const h = Module._get_height();
-    if (w <= 0 || h <= 0) return;
-    const padX = appGameMode === "sandbox" ? 116 : 24;
-    const padY = isTacticalMode() ? 95 : 24;
-    camZoom = Math.max(1, Math.min((canvas.width - padX * 2) / w, (canvas.height - padY * 2) / h));
-    camPanX = (canvas.width - w * camZoom) / 2;
-    camPanY = (canvas.height - h * camZoom) / 2 - (isTacticalMode() ? 22 : 0);
-    lblZoom.textContent = `${Math.round(camZoom * 10)}%`;
+function fitCamera() {
+  if (!appReady) return;
+  const w = Module._get_width(), h = Module._get_height();
+  camZoom = Math.max(4, Math.min((window.innerWidth - 80) / w, (window.innerHeight - 160) / h));
+  camX = (window.innerWidth - w * camZoom) / 2;
+  camY = (window.innerHeight - h * camZoom) / 2;
 }
 
 function screenToCell(sx, sy) {
-    return {
-        x: Math.floor((sx - camPanX) / camZoom),
-        y: Math.floor((sy - camPanY) / camZoom)
+  const gx = Math.floor((sx - camX) / camZoom);
+  const gy = Math.floor((sy - camY) / camZoom);
+  if (gx < 0 || gy < 0 || gx >= Module._get_width() || gy >= Module._get_height()) return null;
+  return { x: gx, y: gy };
+}
+
+function showScreen(id) {
+  ["mainMenu", "campaignScreen", "survivalScreen", "eventScreen", "guideScreen", "pauseModal", "endModal"].forEach(s => {
+    document.getElementById(s).classList.toggle("hidden", s !== id);
+  });
+  screenState = id || "playing";
+  const mode = appReady ? Module._get_game_mode() : 0;
+  document.getElementById("tacticalHUD").classList.toggle("hidden", id !== null || (mode !== 1 && mode !== 2 && mode !== 4 && mode !== 5));
+  document.getElementById("sandboxHUD").classList.toggle("hidden", id !== null || mode !== 3);
+  document.getElementById("tutorialBanner").classList.toggle("hidden", id !== null || mode !== 5);
+}
+
+// --- Campana ---
+const CAMPAIGN_LEVELS = [
+  { id: 1, name: "Isla 1 · Llanuras Fertiles", desc: "Abundancia de Tierras Fertiles. Aprende a expandirte y usar el control hibrido." },
+  { id: 2, name: "Isla 2 · Paso de las Cordilleras", desc: "Cuellos de botella montanosos. Ideal para Fortificacion de Sector y asedios concentrados." },
+  { id: 3, name: "Isla 3 · Archipielago de Flancos", desc: "Multiples arquetipos rivales. Aprovecha la curva inversa y las Incursiones Dirigidas." },
+  { id: 4, name: "Isla 4 · Hegemonia Total", desc: "Escenario extremo con gran presion simultanea. Combina Veterania y Tierra Arrasada." }
+];
+
+function saveCampaignProgress() {
+  localStorage.setItem(CAMP_KEY, JSON.stringify(campaignProgress));
+}
+
+function refreshCampaignUI() {
+  const grid = document.getElementById("campaignGrid");
+  grid.innerHTML = "";
+  CAMPAIGN_LEVELS.forEach(lv => {
+    const done = campaignProgress.completed.includes(lv.id);
+    const skipped = campaignProgress.skipped.includes(lv.id);
+    const unlocked = lv.id <= campaignProgress.unlocked;
+    const card = document.createElement("div");
+    card.className = "level-card";
+    card.innerHTML = `
+      <div class="row"><strong>${lv.name}</strong><span class="badge">${done ? "Completado" : skipped ? "Saltado" : unlocked ? "Disponible" : "Bloqueado"}</span></div>
+      <div class="muted small">${lv.desc}</div>
+      <div class="row">
+        <button class="btn-primary small" ${unlocked ? "" : "disabled"} data-play="${lv.id}">Jugar</button>
+        ${(!done && lv.id < 4) ? `<button class="btn-ghost small" data-skip="${lv.id}">Saltar Nivel</button>` : ""}
+      </div>
+    `;
+    card.querySelector("[data-play]").onclick = () => startCampaign(lv.id);
+    const skipBtn = card.querySelector("[data-skip]");
+    if (skipBtn) skipBtn.onclick = () => {
+      if (!campaignProgress.skipped.includes(lv.id)) campaignProgress.skipped.push(lv.id);
+      campaignProgress.unlocked = Math.max(campaignProgress.unlocked, lv.id + 1);
+      saveCampaignProgress();
+      refreshCampaignUI();
     };
+    grid.appendChild(card);
+  });
 }
 
-function computeLinePoints(x0, y0, x1, y1) {
-    const pts = [];
-    let dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
-    let sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-    let err = dx + dy;
-    let cx = x0, cy = y0;
-    while (true) {
-        pts.push({ x: cx, y: cy });
-        if (cx === x1 && cy === y1) break;
-        const e2 = 2 * err;
-        if (e2 >= dy) { err += dy; cx += sx; }
-        if (e2 <= dx) { err += dx; cy += sy; }
-    }
-    return pts;
+function startCampaign(level) {
+  Module._init_campaign_level(level);
+  paused = false;
+  activeIntervention = 0;
+  document.getElementById("hudModeLabel").textContent = `Campana · Nivel ${level}`;
+  document.getElementById("btnReturnSandbox").classList.add("hidden");
+  fitCamera();
+  showScreen(null);
 }
 
-function renderAll() {
-    if (!Module._get_width) return;
-    const w = Module._get_width();
-    const h = Module._get_height();
-    if (w <= 0 || h <= 0) return;
-
-    syncOffscreenTextureIfNeeded();
-
-    lblTick.textContent = Module._get_tick();
-    if (appGameMode === "sandbox") {
-        lblNations.textContent = Module._get_nation_count();
-        lblCities.textContent = Module._get_city_count();
-        lblActive.textContent = Module._get_active_cell_count();
-        lblDim.textContent = `${w}x${h}`;
-    }
-
-    ctx.fillStyle = "#050912";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(offscreenCanvas, camPanX, camPanY, w * camZoom, h * camZoom);
-
-    if (camZoom >= 5) {
-        renderCombatStatusOverlay(w, h);
-    }
-
-    const showDetails = (isTacticalMode() ? camZoom >= 12 : document.getElementById("chkShowGrid").checked && camZoom >= 12);
-    if (showDetails) {
-        renderHighZoomLOD(w, h);
-    }
-
-    ctx.strokeStyle = "#475569";
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(camPanX, camPanY, w * camZoom, h * camZoom);
-
-    const showGraph = isTacticalMode()
-        ? document.getElementById("chkCampGraphOverlay").checked
-        : document.getElementById("chkGraphOverlay").checked;
-    if (showGraph) {
-        renderGraphOverlay();
-    }
-
-    renderToolOverlay(w, h);
-    renderOperationalOverlays();
-    renderMobileUnitsAndProduction();
-    renderTacticalAimPreview();
-    if (isTacticalMode()) {
-        refreshTacticalHUD();
-    }
-    renderMinimap(w, h);
+// --- Survival Roguelite + Guardado Ligero ---
+function loadSavedSurvival() {
+  try { return JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); } catch { return null; }
 }
 
-function renderCombatStatusOverlay(w, h) {
-    const minX = Math.max(0, Math.floor(-camPanX / camZoom));
-    const maxX = Math.min(w - 1, Math.ceil((canvas.width - camPanX) / camZoom));
-    const minY = Math.max(0, Math.floor(-camPanY / camZoom));
-    const maxY = Math.min(h - 1, Math.ceil((canvas.height - camPanY) / camZoom));
+function persistSurvival(midGameSnapshot = false) {
+  if (!survivalRun) return;
+  const payload = { ...survivalRun, midGame: null };
+  if (midGameSnapshot) {
+    const len = Module._export_rle();
+    const ptr = Module._get_rle_ptr();
+    payload.midGame = Array.from(new Int32Array(Module.HEAP32.buffer, ptr, len));
+  }
+  localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+}
 
-    const metaPtr = Module._get_meta_buffer();
-    const meta = new Uint16Array(Module.HEAPU16.buffer, metaPtr, w * h * 4);
-    const pad = Math.max(1, camZoom * 0.14);
-    const corner = Math.max(2, camZoom * 0.24);
+function refreshSurvivalScreen() {
+  const saved = loadSavedSurvival();
+  const info = document.getElementById("savedRunInfo");
+  const btn = document.getElementById("btnContinueSurvival");
+  if (!saved) {
+    info.textContent = "No hay ninguna travesia guardada actualmente.";
+    btn.classList.add("hidden");
+  } else {
+    const decNames = saved.decrees.filter(d => d >= 0).map(d => DECREES[d].name).join(", ") || "Ninguno";
+    info.innerHTML = `Semilla: <strong>#${saved.seed}</strong><br>Isla actual: <strong>${saved.level}</strong><br>Veterania heredada: <strong>${Math.round(saved.vetFP / 1024)}</strong><br>Decretos: ${decNames}<br>Estado: ${saved.midGame ? "Guardado en mitad de isla" : "Entre islas"}`;
+    btn.classList.remove("hidden");
+  }
+}
 
-    for (let y = minY; y <= maxY; y++) {
-        const py = camPanY + y * camZoom;
-        for (let x = minX; x <= maxX; x++) {
-            const flags = meta[(y * w + x) * 4 + 2];
-            if ((flags & (32 | 256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384)) === 0) continue;
-            const px = camPanX + x * camZoom;
+function launchSurvivalIsland() {
+  const r = survivalRun;
+  Module._init_survival_island(r.seed, r.level, r.routeVariant, r.challengeMode, r.vetFP, r.bonusCapFP, r.bonusDefLv, r.decrees[0], r.decrees[1], r.decrees[2]);
+  r.bonusCapFP = 0; r.bonusDefLv = 0; r.challengeMode = 0; r.routeVariant = 0;
+  paused = false;
+  activeIntervention = 0;
+  document.getElementById("hudModeLabel").textContent = `Survival · Isla ${r.level} · #${r.seed}`;
+  document.getElementById("btnReturnSandbox").classList.add("hidden");
+  fitCamera();
+  showScreen(null);
+}
 
-            // Desconexion logistica o deficit (bit 12)
-            if ((flags & 4096) !== 0 && camZoom >= 9) {
-                ctx.strokeStyle = "rgba(148, 163, 184, 0.42)";
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                ctx.moveTo(px + pad, py + camZoom - pad);
-                ctx.lineTo(px + camZoom - pad, py + pad);
-                ctx.stroke();
-            }
+function openContinuityEvent() {
+  const r = survivalRun;
+  const nextLv = r.level + 1;
+  Module._preview_survival_island(r.seed, nextLv, 0);
+  const rec = new Int32Array(Module.HEAP32.buffer, Module._get_recon_buffer(), 16);
+  const reconEl = document.getElementById("reconDetails");
+  const rivals = [];
+  for (let i = 0; i < rec[5]; i++) rivals.push(ARCH_NAMES[rec[6 + i]] || "Rival");
+  reconEl.innerHTML = `
+    <div><strong>Siguiente destino:</strong> Isla ${nextLv}</div>
+    <div><strong>Saturacion de biomas extremos:</strong> ${rec[0]}%</div>
+    <div><strong>Predominancia:</strong> Fertiles ${rec[1]}% · Cordilleras ${rec[2]}% · Yacimientos ${rec[3]}% · Pantanales ${rec[4]}%</div>
+    <div><strong>Naciones rivales (${rec[5]}):</strong> ${rivals.join(", ")}</div>
+  `;
 
-            // Atrincheramiento consolidado >= 30t (bit 11)
-            if ((flags & 2048) !== 0 && camZoom >= 8) {
-                ctx.strokeStyle = "rgba(226, 232, 240, 0.72)";
-                ctx.lineWidth = 1.2;
-                ctx.beginPath();
-                ctx.moveTo(px + 1, py + corner); ctx.lineTo(px + 1, py + 1); ctx.lineTo(px + corner, py + 1);
-                ctx.moveTo(px + camZoom - corner, py + 1); ctx.lineTo(px + camZoom - 1, py + 1); ctx.lineTo(px + camZoom - 1, py + corner);
-                ctx.moveTo(px + 1, py + camZoom - corner); ctx.lineTo(px + 1, py + camZoom - 1); ctx.lineTo(px + corner, py + camZoom - 1);
-                ctx.moveTo(px + camZoom - corner, py + camZoom - 1); ctx.lineTo(px + camZoom - 1, py + camZoom - 1); ctx.lineTo(px + camZoom - 1, py + camZoom - corner);
-                ctx.stroke();
-            }
+  const decList = document.getElementById("activeDecreesList");
+  const activeDecs = r.decrees.filter(d => d >= 0);
+  document.getElementById("decreeCount").textContent = activeDecs.length;
+  decList.innerHTML = activeDecs.length ? activeDecs.map(d => `<span class="decree-tag">${DECREES[d].name}</span>`).join("") : `<span class="muted small">Ninguno activo</span>`;
 
-            // Aura de bastion +35% defensa (bit 13)
-            if ((flags & 8192) !== 0 && camZoom >= 11) {
-                ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
-                ctx.lineWidth = 1;
-                ctx.strokeRect(px + 2, py + 2, camZoom - 4, camZoom - 4);
-            }
+  const evType = (r.level - 1) % 4;
+  const choicesEl = document.getElementById("eventChoices");
+  choicesEl.innerHTML = "";
+  const curVet = Module._get_nation_vet_fp(1);
+  const curCities = Module._get_nation_cities(1);
 
-            // Tierra arrasada activa (bit 10)
-            if ((flags & 1024) !== 0) {
-                ctx.strokeStyle = "rgba(251, 146, 60, 0.88)";
-                ctx.lineWidth = 1.25;
-                ctx.beginPath();
-                ctx.moveTo(px + pad, py + pad); ctx.lineTo(px + camZoom - pad, py + camZoom - pad);
-                ctx.moveTo(px + camZoom - pad, py + pad); ctx.lineTo(px + pad, py + camZoom - pad);
-                ctx.stroke();
-            }
+  const addChoice = (title, desc, fn) => {
+    const b = document.createElement("button");
+    b.className = "choice-btn";
+    b.innerHTML = `<strong>${title}</strong><div class="muted small">${desc}</div>`;
+    b.onclick = () => { fn(); r.level = nextLv; persistSurvival(false); launchSurvivalIsland(); };
+    choicesEl.appendChild(b);
+  };
 
-            // Desorganizacion por artilleria o ruptura (bit 5)
-            if ((flags & 32) !== 0) {
-                ctx.strokeStyle = "rgba(248, 113, 113, 0.92)";
-                ctx.lineWidth = camZoom >= 12 ? 1.6 : 1.2;
-                ctx.beginPath();
-                ctx.moveTo(px + pad, py + pad); ctx.lineTo(px + camZoom - pad, py + camZoom - pad);
-                ctx.moveTo(px + camZoom * 0.5, py + pad); ctx.lineTo(px + camZoom - pad, py + camZoom * 0.5);
-                ctx.stroke();
-            }
+  if (evType === 0) {
+    document.getElementById("eventTitle").textContent = "Evento: Herencia de Campana";
+    addChoice("Archivo de Veterania", "Conservas el 50% de tu Veterania acumulada para la siguiente isla.", () => { r.vetFP = Math.floor(curVet / 2); });
+    addChoice("Tesoro de Desembarco", `Reinicias Veterania, pero inicias con +${curCities * 45} de Capital Estrategico.`, () => { r.vetFP = 0; r.bonusCapFP = curCities * 45 * 1024; });
+    addChoice("Consolidacion de Guarnicion", "Inicias con +1 nivel gratuito en Cohesion Defensiva y conservas 25% de Veterania.", () => { r.vetFP = Math.floor(curVet / 4); r.bonusDefLv = 1; });
+  } else if (evType === 1) {
+    document.getElementById("eventTitle").textContent = "Evento: Cartografia de Ruta";
+    addChoice("Ruta de Abundancia Volatil", "Prioriza Tierras Fertiles y Yacimientos con mas rivales. Otorga +80 de Capital inicial.", () => { r.routeVariant = 1; r.bonusCapFP = 80 * 1024; r.vetFP = Math.floor(curVet / 3); });
+    addChoice("Ruta de Fortalezas Naturales", "Prioriza Cordilleras y Pantanales con menos rivales. Adopta un Decreto Doctrinal.", () => {
+      r.routeVariant = 2; r.vetFP = Math.floor(curVet / 3);
+      const cand = (r.seed + nextLv * 7) % DECREES.length;
+      const slot = r.decrees.indexOf(-1);
+      if (slot >= 0 && !r.decrees.includes(cand)) r.decrees[slot] = cand;
+    });
+  } else if (evType === 2) {
+    document.getElementById("eventTitle").textContent = "Evento: Decreto Doctrinal";
+    for (let k = 0; k < 3; k++) {
+      const decIdx = (r.seed + nextLv * 13 + k * 3) % DECREES.length;
+      const d = DECREES[decIdx];
+      addChoice(`Adoptar: ${d.name}`, d.desc, () => {
+        r.vetFP = Math.floor(curVet / 3);
+        const slot = r.decrees.indexOf(-1);
+        if (slot >= 0) r.decrees[slot] = d.id; else r.decrees[0] = d.id;
+      });
+    }
+  } else {
+    document.getElementById("eventTitle").textContent = "Evento: Desafio de Desembarco";
+    addChoice("Desembarco Tardio", "Los rivales obtienen 10 segundos de ventaja inicial, pero ganas +1 nivel de Letalidad Ofensiva.", () => { r.challengeMode = 1; r.vetFP = Math.floor(curVet / 2); });
+    addChoice("Frontera Cercada", "Desembarcas en el centro geometrico rodeado de rivales; las ciudades otorgan el doble de Veterania.", () => { r.challengeMode = 2; r.vetFP = Math.floor(curVet / 2); });
+    addChoice("Desembarco Estandar", "Sin penalizaciones ni bonificaciones extraordinarias.", () => { r.challengeMode = 0; r.vetFP = Math.floor(curVet / 3); });
+  }
+  persistSurvival(false);
+  showScreen("eventScreen");
+}
 
-            // Cabeza de playa inmune al flanqueo (bit 9)
-            if ((flags & 512) !== 0) {
-                ctx.strokeStyle = "#22d3ee";
-                ctx.lineWidth = camZoom >= 12 ? 2 : 1.3;
-                ctx.strokeRect(px + 1, py + 1, camZoom - 2, camZoom - 2);
-            }
+// --- Tutorial Interactivo ---
+const TUT_STEPS = [
+  "Paso 1/5: Haz clic izquierdo sobre la Pradera frente a tu frontera para situar tu Foco de Presion, o arrastra para trazar un Vector de Empuje.",
+  "Paso 2/5: Pulsa W (Concentracion) o E (Asalto) para observar como tu nacion cambia su forma y empuje.",
+  "Paso 3/5: Tienes suficiente Capital Estrategico. Pulsa la tecla 1 o 2 (o haz clic en la barra inferior) para comprar tu primera mejora permanente.",
+  "Paso 4/5: El rival dejo su costa derecha con baja densidad (punto magenta al acercar o pasar el cursor). Haz clic derecho sobre su costa para lanzar una Incursion Dirigida.",
+  "Paso 5/5: Excelente. Ahora combina tus controles y conquista la ciudad rival para completar el tutorial."
+];
 
-            // Retaguardia vulnerable con baja densidad de tropas (bit 14)
-            if ((flags & 16384) !== 0 && camZoom >= 8) {
-                const r = Math.max(1.4, camZoom * 0.14);
-                ctx.fillStyle = "rgba(244, 114, 182, 0.72)";
-                ctx.beginPath();
-                ctx.arc(px + camZoom * 0.5, py + camZoom * 0.5, r, 0, Math.PI * 2);
-                ctx.fill();
-            }
+function updateTutorialProgress() {
+  if (Module._get_game_mode() !== 5) return;
+  document.getElementById("tutorialText").textContent = TUT_STEPS[tutorialStep] || TUT_STEPS[4];
+}
 
-            // Indicador de bateria antiaerea a zoom intermedio (bit 8)
-            if ((flags & 256) !== 0 && camZoom < 12) {
-                const mx = px + camZoom * 0.5, my = py + camZoom * 0.5, r = camZoom * 0.36;
-                ctx.strokeStyle = "#e0f2fe";
-                ctx.lineWidth = 1.2;
-                ctx.beginPath();
-                ctx.moveTo(mx, my - r); ctx.lineTo(mx + r, my); ctx.lineTo(mx, my + r); ctx.lineTo(mx - r, my);
-                ctx.closePath();
-                ctx.stroke();
-            }
+// --- Bucle Principal y Renderizado ---
+let lastTime = 0, accum = 0;
+function mainLoop(ts) {
+  if (!lastTime) lastTime = ts;
+  const dt = Math.min(0.1, (ts - lastTime) / 1000);
+  lastTime = ts;
+
+  const mode = Module._get_game_mode();
+  const isPlaying = (screenState === "playing" && !paused && mode !== 3) || (screenState === "mainMenu" && mode === 0);
+  if (isPlaying) {
+    const hz = (mode === 0) ? 10 : (speed3x ? 30 : 10);
+    accum += dt;
+    const stepDt = 1 / hz;
+    let steps = 0;
+    while (accum >= stepDt && steps < 4) {
+      accum -= stepDt;
+      steps++;
+    }
+    if (steps > 0) {
+      Module._step_batch(steps);
+      if (mode !== 0 && Module._get_game_status() !== 0) handleEndGame(Module._get_game_status());
+    }
+  }
+
+  renderWorld();
+  if (screenState === "playing" && mode !== 3) updateHUD();
+  requestAnimationFrame(mainLoop);
+}
+
+function renderWorld() {
+  const w = Module._get_width(), h = Module._get_height();
+  if (offCanvas.width !== w || offCanvas.height !== h) {
+    offCanvas.width = w; offCanvas.height = h;
+  }
+  const pxPtr = Module._get_pixel_buffer();
+  const imgData = new ImageData(new Uint8ClampedArray(Module.HEAPU8.buffer, pxPtr, w * h * 4), w, h);
+  offCtx.putImageData(imgData, 0, 0);
+
+  ctx.fillStyle = "#0b1119";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(offCanvas, camX, camY, w * camZoom, h * camZoom);
+
+  // Overlays de estado tactico (LOD segun zoom)
+  const meta = new Uint32Array(Module.HEAPU32.buffer, Module._get_meta_buffer(), w * h);
+  const pops = new Int32Array(Module.HEAP32.buffer, Module._get_pop_buffer(), w * h);
+
+  if (camZoom >= 5) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const m = meta[y * w + x];
+        const sx = camX + x * camZoom, sy = camY + y * camZoom;
+        if (sx + camZoom < 0 || sy + camZoom < 0 || sx > canvas.width || sy > canvas.height) continue;
+
+        const ter = m & 0x0F;
+        if (ter === 7) { // Ciudad
+          ctx.strokeStyle = "#f5df96";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(sx + 1, sy + 1, camZoom - 2, camZoom - 2);
         }
-    }
-}
-
-function drawArrowVector(x1, y1, x2, y2, strokeStyle, dashed, widthPx) {
-    const angle = Math.atan2(y2 - y1, x2 - x1);
-    const head = Math.max(8, Math.min(14, Math.hypot(x2 - x1, y2 - y1) * 0.2));
-    ctx.save();
-    ctx.strokeStyle = strokeStyle;
-    ctx.fillStyle = strokeStyle;
-    ctx.lineWidth = widthPx;
-    if (dashed) ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(x2, y2);
-    ctx.lineTo(x2 - head * Math.cos(angle - 0.45), y2 - head * Math.sin(angle - 0.45));
-    ctx.lineTo(x2 - head * Math.cos(angle + 0.45), y2 - head * Math.sin(angle + 0.45));
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-}
-
-function drawCursorPill(text, colorBg, colorBorder, colorText) {
-    if (!hoverCell) return;
-    const hx = camPanX + (hoverCell.x + 0.5) * camZoom;
-    const hy = camPanY + (hoverCell.y + 0.5) * camZoom;
-    ctx.save();
-    ctx.font = "600 11px system-ui, sans-serif";
-    const tw = ctx.measureText(text).width + 14;
-    const th = 22;
-    let bx = hx + 14;
-    let by = hy - th - 10;
-    if (bx + tw > canvas.width - 8) bx = hx - tw - 14;
-    if (by < 8) by = hy + 14;
-    ctx.fillStyle = colorBg;
-    ctx.strokeStyle = colorBorder;
-    ctx.lineWidth = 1.2;
-    ctx.fillRect(bx, by, tw, th);
-    ctx.strokeRect(bx, by, tw, th);
-    ctx.fillStyle = colorText;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, bx + 7, by + th / 2);
-    ctx.restore();
-}
-
-function renderOperationalOverlays() {
-    // 1. Ofensivas activas en linea recta (Bresenham)
-    if (Module._get_team_invasion_ticks && Module._get_team_invasion_anchor_x) {
-        const teamCount = Module._get_team_count();
-        for (let t = 1; t <= teamCount; t++) {
-            if (Module._is_team_active(t) !== 1) continue;
-            const rem = Module._get_team_invasion_ticks(t);
-            if (rem <= 0) continue;
-            const ax = Module._get_team_invasion_anchor_x(t);
-            const ay = Module._get_team_invasion_anchor_y(t);
-            const tx = Module._get_team_invasion_target_x(t);
-            const ty = Module._get_team_invasion_target_y(t);
-            if (ax < 0 || tx < 0) continue;
-
-            const sx = camPanX + (ax + 0.5) * camZoom;
-            const sy = camPanY + (ay + 0.5) * camZoom;
-            const ex = camPanX + (tx + 0.5) * camZoom;
-            const ey = camPanY + (ty + 0.5) * camZoom;
-            drawArrowVector(sx, sy, ex, ey, "rgba(254, 240, 138, 0.92)", false, 2.5);
-
-            const mx = (sx + ex) * 0.5, my = (sy + ey) * 0.5;
-            ctx.save();
-            ctx.font = "bold 10px monospace";
-            const tag = `OFENSIVA ${rem}t`;
-            const tw = ctx.measureText(tag).width + 10;
-            ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-            ctx.strokeStyle = "#facc15";
-            ctx.lineWidth = 1;
-            ctx.fillRect(mx - tw / 2, my - 18, tw, 15);
-            ctx.strokeRect(mx - tw / 2, my - 18, tw, 15);
-            ctx.fillStyle = "#fef08a";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(tag, mx, my - 10.5);
-            ctx.restore();
+        if (m & (1 << 4)) { // Cabeza de playa
+          ctx.strokeStyle = "#3ce8ff";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(sx + 1, sy + 1, camZoom - 2, camZoom - 2);
         }
-    }
-
-    // 2. Ordenes programadas en cola (CircularQueue)
-    if (isTacticalMode() && Module._get_queued_order_count) {
-        const qCount = Module._get_queued_order_count();
-        if (qCount > 0) {
-            const arr = new Int32Array(Module.HEAP32.buffer, Module._get_queued_orders_ptr(), qCount * 6);
-            for (let i = 0; i < qCount; i++) {
-                const kind = arr[i * 6 + 0];
-                const ox = arr[i * 6 + 1], oy = arr[i * 6 + 2];
-                const tx = arr[i * 6 + 3], ty = arr[i * 6 + 4];
-                const sx = camPanX + (ox + 0.5) * camZoom;
-                const sy = camPanY + (oy + 0.5) * camZoom;
-                const ex = camPanX + (tx + 0.5) * camZoom;
-                const ey = camPanY + (ty + 0.5) * camZoom;
-                const col = kind === 2 ? "rgba(250, 204, 21, 0.85)" : "rgba(56, 189, 248, 0.85)";
-                drawArrowVector(sx, sy, ex, ey, col, true, 2);
-                ctx.save();
-                ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-                ctx.strokeStyle = col;
-                ctx.lineWidth = 1.2;
-                ctx.beginPath();
-                ctx.arc(ex, ey, 9, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
-                ctx.fillStyle = "#ffffff";
-                ctx.font = "bold 10px monospace";
-                ctx.textAlign = "center";
-                ctx.textBaseline = "middle";
-                ctx.fillText(`#${i + 1}`, ex, ey);
-                ctx.restore();
-            }
+        if (m & (1 << 5)) { // Ruptura de suministro
+          ctx.fillStyle = "rgba(235, 64, 52, 0.35)";
+          ctx.fillRect(sx, sy, camZoom, camZoom);
         }
-    }
-}
-
-function renderHighZoomLOD(w, h) {
-    const minX = Math.max(0, Math.floor(-camPanX / camZoom));
-    const maxX = Math.min(w - 1, Math.ceil((canvas.width - camPanX) / camZoom));
-    const minY = Math.max(0, Math.floor(-camPanY / camZoom));
-    const maxY = Math.min(h - 1, Math.ceil((canvas.height - camPanY) / camZoom));
-
-    const metaPtr = Module._get_meta_buffer();
-    const meta = new Uint16Array(Module.HEAPU16.buffer, metaPtr, w * h * 4);
-
-    ctx.lineWidth = 1;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    for (let y = minY; y <= maxY; y++) {
-        const py = camPanY + y * camZoom;
-        for (let x = minX; x <= maxX; x++) {
-            const px = camPanX + x * camZoom;
-            const base = (y * w + x) * 4;
-            const rawT = meta[base + 0];
-            const terrain = rawT & 15;
-            const flowDir = (rawT >>> 4) & 3;
-            const team = meta[base + 1];
-            const flags = meta[base + 2];
-            const val = meta[base + 3];
-
-            if (camZoom >= 14) {
-                ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
-                ctx.strokeRect(px, py, camZoom, camZoom);
-            }
-
-            if (terrain === 8) {
-                if (team > 0) {
-                    ctx.fillStyle = getTeamHexColor(team);
-                    ctx.fillRect(px, py, camZoom, camZoom);
-                    ctx.fillStyle = "#facc15";
-                    const pad = camZoom * 0.22;
-                    ctx.fillRect(px + pad, py + pad, camZoom - pad * 2, camZoom - pad * 2);
-                }
-                ctx.strokeStyle = "#ffffff";
-                ctx.lineWidth = 1.5;
-                ctx.strokeRect(px + 1, py + 1, camZoom - 2, camZoom - 2);
-                ctx.lineWidth = 1;
-            } else if (terrain === 9) {
-                ctx.strokeStyle = "rgba(163, 230, 53, 0.38)";
-                ctx.beginPath();
-                ctx.moveTo(px, py + camZoom); ctx.lineTo(px + camZoom, py);
-                ctx.moveTo(px, py); ctx.lineTo(px + camZoom, py + camZoom);
-                ctx.stroke();
-            } else if (terrain === 2) {
-                ctx.strokeStyle = "rgba(180, 83, 9, 0.35)";
-                ctx.beginPath();
-                ctx.moveTo(px, py + camZoom);
-                ctx.lineTo(px + camZoom, py);
-                ctx.stroke();
-            } else if (terrain === 7) {
-                const arrows = ["^", "<", "v", ">"];
-                ctx.fillStyle = team > 0 ? "#ffffff" : "#0369a1";
-                ctx.font = `bold ${Math.floor(camZoom * 0.5)}px monospace`;
-                ctx.fillText(arrows[flowDir], px + camZoom / 2, py + camZoom / 2);
-            } else if (terrain === 3) {
-                ctx.strokeStyle = "#059669";
-                ctx.lineWidth = 2;
-                ctx.strokeRect(px + 1, py + 1, camZoom - 2, camZoom - 2);
-                ctx.lineWidth = 1;
-                if (team === 0 && camZoom >= 20) {
-                    ctx.fillStyle = "#065f46";
-                    ctx.font = `bold ${Math.floor(camZoom * 0.45)}px sans-serif`;
-                    ctx.fillText("O", px + camZoom / 2, py + camZoom / 2);
-                }
-            } else if (terrain === 5) {
-                ctx.strokeStyle = "rgba(248, 250, 252, 0.55)";
-                ctx.strokeRect(px + 2, py + 2, camZoom - 4, camZoom - 4);
-            }
-
-            if ((flags & 64) !== 0) {
-                ctx.strokeStyle = "#fef08a";
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.moveTo(px + 3, py + 3); ctx.lineTo(px + camZoom - 3, py + camZoom - 3);
-                ctx.moveTo(px + camZoom - 3, py + 3); ctx.lineTo(px + 3, py + camZoom - 3);
-                ctx.stroke();
-                ctx.lineWidth = 1;
-            }
-            if ((flags & 256) !== 0) {
-                ctx.fillStyle = "#0f172a";
-                ctx.font = `bold ${Math.max(8, Math.floor(camZoom * 0.4))}px monospace`;
-                ctx.fillText("AA", px + camZoom / 2, py + camZoom / 2);
-            }
-            if ((flags & 128) !== 0) {
-                ctx.strokeStyle = "rgba(250, 204, 21, 0.75)";
-                ctx.strokeRect(px + 1.5, py + 1.5, camZoom - 3, camZoom - 3);
-            }
-
-            if ((flags & 1) !== 0) {
-                ctx.strokeStyle = "#ffffff";
-                ctx.strokeRect(px + 2, py + 2, camZoom - 4, camZoom - 4);
-                ctx.fillStyle = "#ffffff";
-                const dot = Math.max(2, camZoom * 0.12);
-                if (flags & 2) ctx.fillRect(px + camZoom / 2 - dot / 2, py + 2, dot, dot);
-                if (flags & 4) ctx.fillRect(px + 2, py + camZoom / 2 - dot / 2, dot, dot);
-                if (flags & 8) ctx.fillRect(px + camZoom / 2 - dot / 2, py + camZoom - dot - 2, dot, dot);
-                if (flags & 16) ctx.fillRect(px + camZoom - dot - 2, py + camZoom / 2 - dot / 2, dot, dot);
-            }
-
-            if (camZoom >= 24 && team > 0 && val > 0 && terrain !== 7) {
-                ctx.fillStyle = terrain === 8 ? "#0f172a" : "#ffffff";
-                ctx.font = `bold ${Math.floor(camZoom * 0.34)}px monospace`;
-                ctx.fillText(String(val), px + camZoom / 2, py + camZoom / 2);
-            }
+        if ((m & (1 << 6)) && ((m >> 12) > 1)) { // Retaguardia rival vulnerable
+          ctx.fillStyle = "#ff4fd8";
+          ctx.fillRect(sx + camZoom * 0.4, sy + camZoom * 0.4, Math.max(2, camZoom * 0.2), Math.max(2, camZoom * 0.2));
         }
+        if (camZoom >= 22 && (m >> 12) > 0) {
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.font = "10px monospace";
+          ctx.fillText(String(pops[y * w + x]), sx + 2, sy + 11);
+        }
+      }
     }
-}
+  }
 
-function renderMinimap(w, h) {
-    const mw = minimapCanvas.width;
-    const mh = minimapCanvas.height;
-    miniCtx.imageSmoothingEnabled = false;
-    miniCtx.fillStyle = "#0b1120";
-    miniCtx.fillRect(0, 0, mw, mh);
-    miniCtx.drawImage(offscreenCanvas, 0, 0, mw, mh);
-
-    const sx = mw / w;
-    const sy = mh / h;
-    const vx = (-camPanX / camZoom) * sx;
-    const vy = (-camPanY / camZoom) * sy;
-    const vw = (canvas.width / camZoom) * sx;
-    const vh = (canvas.height / camZoom) * sy;
-    miniCtx.strokeStyle = "#38bdf8";
-    miniCtx.lineWidth = 1.5;
-    miniCtx.strokeRect(vx, vy, vw, vh);
-}
-
-function renderGraphOverlay() {
-    const nodeCount = Module._get_graph_node_count();
-    const edgeCount = Module._get_graph_edge_count();
-    const nodesPtr = Module._get_graph_nodes_ptr();
-    const edgesPtr = Module._get_graph_edges_ptr();
-
-    if (edgeCount > 0) {
-        const edges = new Float32Array(Module.HEAPF32.buffer, edgesPtr, edgeCount * 4);
-        ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
+  // Marcador de Foco o Vector del jugador
+  if (Module._get_game_mode() !== 0 && Module._get_game_mode() !== 3) {
+    const cm = Module._get_nation_control_mode(1);
+    if (cm === 0) {
+      const fx = Module._get_nation_focus_x(1), fy = Module._get_nation_focus_y(1);
+      if (fx >= 0) {
+        ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        for (let i = 0; i < edgeCount; i++) {
-            ctx.moveTo(camPanX + edges[i * 4 + 0] * camZoom, camPanY + edges[i * 4 + 1] * camZoom);
-            ctx.lineTo(camPanX + edges[i * 4 + 2] * camZoom, camPanY + edges[i * 4 + 3] * camZoom);
-        }
+        ctx.arc(camX + (fx + 0.5) * camZoom, camY + (fy + 0.5) * camZoom, Math.max(6, camZoom * 0.7), 0, Math.PI * 2);
         ctx.stroke();
+      }
+    } else {
+      const vx = Module._get_nation_vec_x(1), vy = Module._get_nation_vec_y(1);
+      const len = Math.hypot(vx, vy);
+      if (len > 0) {
+        const cx = canvas.width - 74, cy = 86;
+        ctx.strokeStyle = "#349beb";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + (vx / len) * 26, cy + (vy / len) * 26);
+        ctx.stroke();
+      }
     }
 
-    if (nodeCount > 0) {
-        const nodes = new Float32Array(Module.HEAPF32.buffer, nodesPtr, nodeCount * 5);
-        for (let i = 0; i < nodeCount; i++) {
-            const cx = camPanX + nodes[i * 5 + 0] * camZoom;
-            const cy = camPanY + nodes[i * 5 + 1] * camZoom;
-            const teamId = Math.round(nodes[i * 5 + 2]);
-            const area = Math.round(nodes[i * 5 + 3]);
-            const r = Math.max(5, Math.min(18, Math.sqrt(area) * 1.5));
-
-            ctx.fillStyle = getTeamHexColor(teamId);
-            ctx.strokeStyle = "#f8fafc";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 10px monospace";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(String(area), cx, cy);
-        }
+    // Cola de intervenciones
+    const qCnt = Module._get_queue_count();
+    if (qCnt > 0) {
+      const qp = new Int32Array(Module.HEAP32.buffer, Module._get_queue_ptr(), qCnt * 3);
+      for (let i = 0; i < qCnt; i++) {
+        const qx = camX + (qp[i * 3 + 1] + 0.5) * camZoom;
+        const qy = camY + (qp[i * 3 + 2] + 0.5) * camZoom;
+        ctx.strokeStyle = "#f2c94c";
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(qx, qy, 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
+  }
+
+  // Flecha de arrastre hibrido en tiempo real
+  if (isDraggingLeft && dragStartCell && dragCurCell) {
+    const x0 = camX + (dragStartCell.x + 0.5) * camZoom, y0 = camY + (dragStartCell.y + 0.5) * camZoom;
+    const x1 = camX + (dragCurCell.x + 0.5) * camZoom, y1 = camY + (dragCurCell.y + 0.5) * camZoom;
+    if (Math.hypot(x1 - x0, y1 - y0) >= 8) {
+      ctx.strokeStyle = "#6cc4ff";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+  }
+
+  // Minimapa
+  if (!document.getElementById("tacticalHUD").classList.contains("hidden")) {
+    miniCtx.imageSmoothingEnabled = false;
+    miniCtx.drawImage(offCanvas, 0, 0, miniCanvas.width, miniCanvas.height);
+  }
 }
 
-function renderToolOverlay(w, h) {
-    const showCityRad = isTacticalMode() || document.getElementById("chkCityRadius").checked;
-    if (hoverCell && hoverCell.x >= 0 && hoverCell.x < w && hoverCell.y >= 0 && hoverCell.y < h) {
-        const hTerr = Module._get_cell_terrain(hoverCell.x, hoverCell.y);
-        const hTeam = Module._get_cell_team(hoverCell.x, hoverCell.y);
-        const hStruct = Module._get_cell_structure ? Module._get_cell_structure(hoverCell.x, hoverCell.y) : 0;
+function updateHUD() {
+  const cap = Math.floor(Module._get_nation_capital_fp(1) / 1024);
+  const inc = (Module._get_nation_income_fp(1) / 1024).toFixed(1);
+  const vetPts = Module._get_nation_vet_fp(1) / 1024;
+  const vetPct = Math.round((100 * vetPts) / (120 + vetPts));
+  const effOff = (Module._get_nation_eff_off(1) / 1024).toFixed(2);
 
-        if (showCityRad && hTerr === 8) {
-            const rad = Module._get_world_rule ? Module._get_world_rule(1) : 6;
-            ctx.save();
-            ctx.fillStyle = "rgba(250, 204, 21, 0.14)";
-            for (let dy = -rad; dy <= rad; dy++) {
-                for (let dx = -rad; dx <= rad; dx++) {
-                    if (Math.abs(dx) + Math.abs(dy) <= rad) {
-                        const gx = hoverCell.x + dx, gy = hoverCell.y + dy;
-                        if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
-                            ctx.fillRect(camPanX + gx * camZoom, camPanY + gy * camZoom, camZoom, camZoom);
-                        }
-                    }
-                }
-            }
-            ctx.restore();
-        }
+  document.getElementById("hudCapital").textContent = cap;
+  document.getElementById("hudIncome").textContent = `+${inc}/s`;
+  document.getElementById("hudVet").textContent = `+${vetPct}%`;
+  document.getElementById("hudOffMult").textContent = `${effOff}x`;
 
-        if (hTerr === 5 && hTeam > 0) {
-            const dirs = [[0, -1], [-1, 0], [0, 1], [1, 0]];
-            ctx.save();
-            for (const [dx, dy] of dirs) {
-                const gx = hoverCell.x + dx, gy = hoverCell.y + dy;
-                if (gx < 0 || gx >= w || gy < 0 || gy >= h) continue;
-                const nTeam = Module._get_cell_team(gx, gy);
-                const rx = camPanX + gx * camZoom, ry = camPanY + gy * camZoom;
-                if (nTeam === hTeam) {
-                    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
-                    ctx.strokeStyle = "rgba(125, 211, 252, 0.85)";
-                } else if (nTeam > 0) {
-                    ctx.fillStyle = "rgba(249, 115, 22, 0.34)";
-                    ctx.strokeStyle = "rgba(251, 146, 60, 0.9)";
-                } else {
-                    ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
-                    ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
-                }
-                ctx.lineWidth = 1.5;
-                ctx.fillRect(rx, ry, camZoom, camZoom);
-                ctx.strokeRect(rx + 0.5, ry + 0.5, camZoom - 1, camZoom - 1);
-            }
-            ctx.restore();
-        }
+  const pos = Module._get_nation_posture(1);
+  document.querySelectorAll(".btn-posture").forEach(b => b.classList.toggle("active", Number(b.dataset.pos) === pos));
 
-        if (hStruct === 1) {
-            const aaRad = Module._get_world_rule ? Module._get_world_rule(3) : 5;
-            ctx.save();
-            ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
-            for (let dy = -aaRad; dy <= aaRad; dy++) {
-                for (let dx = -aaRad; dx <= aaRad; dx++) {
-                    if (Math.abs(dx) + Math.abs(dy) <= aaRad) {
-                        const gx = hoverCell.x + dx, gy = hoverCell.y + dy;
-                        if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
-                            ctx.fillRect(camPanX + gx * camZoom, camPanY + gy * camZoom, camZoom, camZoom);
-                        }
-                    }
-                }
-            }
-            const cx = camPanX + (hoverCell.x + 0.5) * camZoom;
-            const cy = camPanY + (hoverCell.y + 0.5) * camZoom;
-            ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([5, 3]);
-            ctx.beginPath();
-            ctx.moveTo(cx, cy - (aaRad + 0.5) * camZoom);
-            ctx.lineTo(cx + (aaRad + 0.5) * camZoom, cy);
-            ctx.lineTo(cx, cy + (aaRad + 0.5) * camZoom);
-            ctx.lineTo(cx - (aaRad + 0.5) * camZoom, cy);
-            ctx.closePath();
-            ctx.stroke();
-            ctx.restore();
-        }
+  for (let i = 0; i < 3; i++) {
+    const cd = Module._get_nation_cd(1, i);
+    document.getElementById(`cd${i}`).textContent = cd > 0 ? `${(cd / 10).toFixed(1)}s` : "";
+  }
+  const qCnt = Module._get_queue_count();
+  document.getElementById("hudQueueCount").textContent = qCnt > 0 ? `(Cola: ${qCnt}/2 · Esc)` : "";
+
+  for (let s = 0; s < 4; s++) {
+    const lv = Module._get_nation_upgrade(1, s);
+    const cost = 100 + 80 * lv;
+    document.getElementById(`lv${s}`).textContent = lv;
+    document.getElementById(`uc${s}`).textContent = lv >= 5 ? "MAX" : cost;
+    const btn = document.querySelector(`.btn-upg[data-upg="${s}"]`);
+    btn.classList.toggle("affordable", lv < 5 && cap >= cost);
+  }
+
+  // Barra de dominio territorial
+  const domBar = document.getElementById("dominanceBar");
+  let totalCells = 0;
+  const parts = [];
+  for (let n = 1; n < 10; n++) {
+    const c = Module._get_nation_cells(n);
+    if (c > 0) {
+      totalCells += c;
+      const col = Module._get_nation_color(n);
+      parts.push({ c, css: `rgb(${col & 255},${(col >> 8) & 255},${(col >> 16) & 255})` });
     }
+  }
+  domBar.innerHTML = parts.map(p => `<div style="width:${(p.c * 100) / (totalCells || 1)}%;background:${p.css}"></div>`).join("");
 
-    if (appGameMode !== "sandbox") return;
-
-    if (activeTool === "stamp" && hoverCell && blueprints[selectedBlueprintIdx]) {
-        const rotBp = getRotatedBlueprintCells(blueprints[selectedBlueprintIdx], blueprintRotation);
-        ctx.save();
-        ctx.globalAlpha = 0.65;
-        for (const c of rotBp.cells) {
-            const gx = hoverCell.x + c.dx;
-            const gy = hoverCell.y + c.dy;
-            if (gx < 0 || gx >= w || gy < 0 || gy >= h) continue;
-            const px = camPanX + gx * camZoom;
-            const py = camPanY + gy * camZoom;
-            if (c.terrain === 8) ctx.fillStyle = "#facc15";
-            else if (c.teamId > 0) ctx.fillStyle = getTeamHexColor(c.teamId);
-            else if (c.terrain === 0) ctx.fillStyle = "#182234";
-            else if (c.terrain === 1) ctx.fillStyle = "#e2e8f0";
-            else if (c.terrain === 2) ctx.fillStyle = "#fde68a";
-            else if (c.terrain === 3) ctx.fillStyle = "#34d399";
-            else if (c.terrain === 4) ctx.fillStyle = "#86efac";
-            else if (c.terrain === 5) ctx.fillStyle = "#94a3b8";
-            else if (c.terrain === 6) ctx.fillStyle = "#a3b18a";
-            else ctx.fillStyle = "#7dd3fc";
-            ctx.fillRect(px, py, camZoom, camZoom);
-        }
-        ctx.globalAlpha = 1.0;
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([5, 3]);
-        ctx.strokeRect(
-            camPanX + hoverCell.x * camZoom,
-            camPanY + hoverCell.y * camZoom,
-            rotBp.width * camZoom,
-            rotBp.height * camZoom
-        );
-        ctx.restore();
+  // Tabla Tab si esta abierta
+  if (!document.getElementById("tabOverlay").classList.contains("hidden")) {
+    const tb = document.getElementById("tabTableBody");
+    let rows = "";
+    for (let n = 1; n < 10; n++) {
+      if (!Module._get_nation_active(n)) continue;
+      rows += `<tr><td>Nacion ${n}</td><td>${ARCH_NAMES[Module._get_nation_archetype(n)]}</td><td>${Module._get_nation_cells(n)}</td><td>${Module._get_nation_cities(n)}</td><td>${(Module._get_nation_eff_off(n) / 1024).toFixed(2)}x</td></tr>`;
     }
-
-    if (isPointerDown && dragStartCell && hoverCell) {
-        const filled = document.getElementById("chkShapeFilled").checked;
-        ctx.save();
-        ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 2;
-
-        if (activeTool === "line") {
-            for (const p of computeLinePoints(dragStartCell.x, dragStartCell.y, hoverCell.x, hoverCell.y)) {
-                ctx.fillRect(camPanX + p.x * camZoom, camPanY + p.y * camZoom, camZoom, camZoom);
-            }
-        } else if (activeTool === "rect" || activeTool === "capture") {
-            const minX = Math.min(dragStartCell.x, hoverCell.x);
-            const maxX = Math.max(dragStartCell.x, hoverCell.x);
-            const minY = Math.min(dragStartCell.y, hoverCell.y);
-            const maxY = Math.max(dragStartCell.y, hoverCell.y);
-            const rx = camPanX + minX * camZoom;
-            const ry = camPanY + minY * camZoom;
-            const rw = (maxX - minX + 1) * camZoom;
-            const rh = (maxY - minY + 1) * camZoom;
-            if (filled || activeTool === "capture") ctx.fillRect(rx, ry, rw, rh);
-            ctx.strokeRect(rx, ry, rw, rh);
-        } else if (activeTool === "circle") {
-            const r = Math.round(Math.hypot(hoverCell.x - dragStartCell.x, hoverCell.y - dragStartCell.y));
-            const r2 = r * r;
-            const ir2 = r > 0 ? (r - 1) * (r - 1) : 0;
-            for (let dy = -r; dy <= r; dy++) {
-                for (let dx = -r; dx <= r; dx++) {
-                    const d2 = dx * dx + dy * dy;
-                    if (d2 <= r2 && (filled || r === 0 || d2 >= ir2)) {
-                        const gx = dragStartCell.x + dx;
-                        const gy = dragStartCell.y + dy;
-                        if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
-                            ctx.fillRect(camPanX + gx * camZoom, camPanY + gy * camZoom, camZoom, camZoom);
-                        }
-                    }
-                }
-            }
-        }
-        ctx.restore();
-    }
+    tb.innerHTML = rows;
+  }
 }
 
-function renderMobileUnitsAndProduction() {
-    const pCount = Module._get_prod_count();
-    if (pCount > 0) {
-        const ptr = Module._get_prod_ptr();
-        const arr = new Int32Array(Module.HEAP32.buffer, ptr, pCount * 7);
-        for (let i = 0; i < pCount; i++) {
-            const x = arr[i * 7 + 0], y = arr[i * 7 + 1];
-            const rem = arr[i * 7 + 4], tot = arr[i * 7 + 5], blocked = arr[i * 7 + 6];
-            const px = camPanX + x * camZoom, py = camPanY + y * camZoom;
-            const prog = tot > 0 ? (tot - rem) / tot : 0;
-            ctx.fillStyle = "rgba(15,23,42,0.85)";
-            ctx.fillRect(px, py - 6, camZoom, 4);
-            ctx.fillStyle = blocked ? "#ef4444" : "#38bdf8";
-            ctx.fillRect(px, py - 6, camZoom * prog, 4);
-        }
+function handleEndGame(status) {
+  const mode = Module._get_game_mode();
+  if (mode === 2 && status === 1) { openContinuityEvent(); return; }
+
+  const title = document.getElementById("endTitle");
+  const desc = document.getElementById("endDesc");
+  const actions = document.getElementById("endActions");
+  actions.innerHTML = "";
+  const addBtn = (lbl, cls, fn) => {
+    const b = document.createElement("button"); b.className = cls; b.textContent = lbl; b.onclick = fn; actions.appendChild(b);
+  };
+
+  if (status === 1) {
+    title.textContent = "Victoria Territorial";
+    desc.textContent = "Has consolidado el dominio completo de la isla.";
+    if (mode === 1) {
+      const lv = Number(document.getElementById("hudModeLabel").textContent.match(/\d+/)?.[0] || 1);
+      if (!campaignProgress.completed.includes(lv)) campaignProgress.completed.push(lv);
+      campaignProgress.unlocked = Math.max(campaignProgress.unlocked, Math.min(4, lv + 1));
+      saveCampaignProgress(); refreshCampaignUI();
+      if (lv < 4) addBtn("Siguiente Nivel", "btn-primary", () => startCampaign(lv + 1));
     }
-
-    const uCount = Module._get_unit_count();
-    if (uCount > 0) {
-        const ptr = Module._get_units_ptr();
-        const arr = new Int32Array(Module.HEAP32.buffer, ptr, uCount * 7);
-        const labels = ["P", "TK", "AV", "BM", "B+", "AR", "IN"];
-        for (let i = 0; i < uCount; i++) {
-            const team = arr[i * 7 + 0], type = arr[i * 7 + 1];
-            const x = arr[i * 7 + 2], y = arr[i * 7 + 3];
-            const tx = arr[i * 7 + 4], ty = arr[i * 7 + 5];
-            const cx = camPanX + (x + 0.5) * camZoom, cy = camPanY + (y + 0.5) * camZoom;
-
-            if (type === 2 || type === 3 || type === 4) {
-                ctx.strokeStyle = "rgba(255,255,255,0.35)";
-                ctx.setLineDash([4, 4]);
-                ctx.beginPath();
-                ctx.moveTo(cx, cy);
-                ctx.lineTo(camPanX + (tx + 0.5) * camZoom, camPanY + (ty + 0.5) * camZoom);
-                ctx.stroke();
-                ctx.setLineDash([]);
-            }
-
-            ctx.fillStyle = (type === 3 || type === 4) ? "#f97316" : getTeamHexColor(team);
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1.5;
-            const r = Math.max(4, camZoom * 0.42);
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = "#ffffff";
-            ctx.font = `bold ${Math.max(8, Math.floor(r))}px monospace`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(labels[type] || "U", cx, cy);
-        }
+    if (mode === 4) addBtn("Volver al Editor Sandbox", "btn-primary", () => { Module._sandbox_return_editor(); showScreen(null); });
+  } else {
+    title.textContent = "Derrota";
+    desc.textContent = "Tu nacion ha perdido todo su territorio.";
+    if (mode === 1) {
+      const lv = Number(document.getElementById("hudModeLabel").textContent.match(/\d+/)?.[0] || 1);
+      addBtn("Reintentar Nivel", "btn-primary", () => startCampaign(lv));
+      if (lv < 4) addBtn("Saltar Nivel", "btn-secondary", () => {
+        campaignProgress.unlocked = Math.max(campaignProgress.unlocked, lv + 1);
+        saveCampaignProgress(); startCampaign(lv + 1);
+      });
+    } else if (mode === 2) {
+      localStorage.removeItem(SAVE_KEY);
+      desc.textContent = `Travesia finalizada en la Isla ${survivalRun.level} (Semilla #${survivalRun.seed}).`;
+      addBtn("Reintentar misma semilla", "btn-primary", () => {
+        survivalRun = { seed: survivalRun.seed, level: 1, vetFP: 0, bonusCapFP: 0, bonusDefLv: 0, routeVariant: 0, challengeMode: 0, decrees: [-1, -1, -1] };
+        launchSurvivalIsland();
+      });
+    } else if (mode === 4) {
+      addBtn("Volver al Editor Sandbox", "btn-primary", () => { Module._sandbox_return_editor(); showScreen(null); });
     }
-
-    if (campCityPaused) {
-        const cCount = Module._get_city_candidate_count();
-        if (cCount > 0) {
-            const ptr = Module._get_city_candidates_ptr();
-            const arr = new Int32Array(Module.HEAP32.buffer, ptr, cCount * 2);
-            ctx.fillStyle = "rgba(34, 197, 94, 0.55)";
-            ctx.strokeStyle = "#fef08a";
-            ctx.lineWidth = 2;
-            for (let i = 0; i < cCount; i++) {
-                const px = camPanX + arr[i * 2] * camZoom;
-                const py = camPanY + arr[i * 2 + 1] * camZoom;
-                ctx.fillRect(px, py, camZoom, camZoom);
-                ctx.strokeRect(px, py, camZoom, camZoom);
-            }
-        }
-    }
-
-    if (isTacticalMode() && campOriginCell) {
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(camPanX + campOriginCell.x * camZoom, camPanY + campOriginCell.y * camZoom, camZoom, camZoom);
-    }
+  }
+  addBtn("Volver al Menu Principal", "btn-ghost", () => { Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); });
+  showScreen("endModal");
 }
 
-function renderTacticalAimPreview() {
-    if (!isTacticalMode()) return;
-    const w = Module._get_width(), h = Module._get_height();
-    const pTeam = getPlayerTeamId();
-    const treas = Module._get_team_treasury(pTeam);
-    const inGrid = hoverCell && hoverCell.x >= 0 && hoverCell.x < w && hoverCell.y >= 0 && hoverCell.y < h;
-
-    if (campOriginCell) {
-        const ox = camPanX + (campOriginCell.x + 0.5) * camZoom;
-        const oy = camPanY + (campOriginCell.y + 0.5) * camZoom;
-
-        if (campAction === "produce") {
-            const uType = Number(document.getElementById("selCampUnitType").value);
-            if (uType === 2 || uType === 3 || uType === 4) {
-                const range = Module._get_world_rule(4);
-                ctx.save();
-                ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
-                ctx.lineWidth = 1.5;
-                ctx.setLineDash([6, 4]);
-                ctx.beginPath();
-                ctx.moveTo(ox, oy - range * camZoom);
-                ctx.lineTo(ox + range * camZoom, oy);
-                ctx.lineTo(ox, oy + range * camZoom);
-                ctx.lineTo(ox - range * camZoom, oy);
-                ctx.closePath();
-                ctx.stroke();
-                ctx.restore();
-            }
-        }
-
-        if (inGrid) {
-            const hx = camPanX + (hoverCell.x + 0.5) * camZoom;
-            const hy = camPanY + (hoverCell.y + 0.5) * camZoom;
-            if (campAction === "invade") {
-                // Previsualizacion del rayo de Bresenham
-                const pts = computeLinePoints(campOriginCell.x, campOriginCell.y, hoverCell.x, hoverCell.y);
-                ctx.save();
-                ctx.fillStyle = "rgba(250, 204, 21, 0.24)";
-                for (const p of pts) {
-                    ctx.fillRect(camPanX + p.x * camZoom, camPanY + p.y * camZoom, camZoom, camZoom);
-                }
-                ctx.restore();
-                drawArrowVector(ox, oy, hx, hy, "#facc15", true, 2.2);
-                const cost = Module._get_invasion_cost ? Module._get_invasion_cost(campOriginCell.x, campOriginCell.y) : 20;
-                const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 1) : 0;
-                const ready = treas >= cost && cd === 0;
-                drawCursorPill(
-                    ready ? `Invadir (${cost} sum.)` : `Encolar invasion (${cost} sum.${cd > 0 ? `, CD ${cd}t` : ""})`,
-                    "rgba(15, 23, 42, 0.92)",
-                    ready ? "#22c55e" : "#f59e0b",
-                    ready ? "#86efac" : "#fde68a"
-                );
-            } else if (campAction === "directed") {
-                drawArrowVector(ox, oy, hx, hy, "#38bdf8", true, 2);
-                const lvl = Number(document.getElementById("selCampSendAmt").value);
-                const cost = lvl === 0 ? 5 : (lvl === 1 ? 12 : 25);
-                const surPct = Module._get_dispatch_surplus_pct ? Module._get_dispatch_surplus_pct(campOriginCell.x, campOriginCell.y, lvl) : 100;
-                const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 0) : 0;
-                const meta = new Uint16Array(Module.HEAPU16.buffer, Module._get_meta_buffer(), w * h * 4);
-                const hFlags = meta[(hoverCell.y * w + hoverCell.x) * 4 + 2];
-                const hTeam = Module._get_cell_team(hoverCell.x, hoverCell.y);
-                const isRear = hTeam > 0 && hTeam !== pTeam && (hFlags & 16384) !== 0;
-                const ready = treas >= cost && cd === 0 && surPct >= 100;
-                const suffix = isRear ? " · Retaguardia vulnerable (+XP)" : "";
-                drawCursorPill(
-                    (ready ? `Enviar (${cost} sum.)` : `Encolar (${cost} sum., exc. ${surPct}%)`) + suffix,
-                    "rgba(15, 23, 42, 0.92)",
-                    isRear ? "#f472b6" : (ready ? "#22c55e" : "#f59e0b"),
-                    isRear ? "#fbcfe8" : (ready ? "#86efac" : "#fde68a")
-                );
-            } else {
-                drawArrowVector(ox, oy, hx, hy, "#38bdf8", true, 2);
-            }
-        }
-        return;
-    }
-
-    // Indicador previo al primer clic para acciones con costo dinamico o requisito previo
-    if (!inGrid || campCityPaused) return;
-    const hTeam = Module._get_cell_team(hoverCell.x, hoverCell.y);
-    if (campAction === "invade" && hTeam === pTeam && Module._get_invasion_cost) {
-        const cost = Module._get_invasion_cost(hoverCell.x, hoverCell.y);
-        const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 1) : 0;
-        const ok = treas >= cost && cd === 0;
-        drawCursorPill(
-            ok ? `Invasion: ${cost} sum. (Listo)` : `Invasion: ${cost} sum. (${cd > 0 ? `CD ${cd}t` : "Faltan sum."} · Encolable)`,
-            "rgba(15, 23, 42, 0.92)",
-            ok ? "#22c55e" : "#ef4444",
-            ok ? "#86efac" : "#fca5a5"
-        );
-    } else if (campAction === "directed" && hTeam === pTeam && Module._get_dispatch_surplus_pct) {
-        const lvl = Number(document.getElementById("selCampSendAmt").value);
-        const cost = lvl === 0 ? 5 : (lvl === 1 ? 12 : 25);
-        const surPct = Module._get_dispatch_surplus_pct(hoverCell.x, hoverCell.y, lvl);
-        const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 0) : 0;
-        const ok = treas >= cost && cd === 0 && surPct >= 100;
-        drawCursorPill(
-            ok ? `Excedente: 100% · ${cost} sum. (Listo)` : `Excedente: ${surPct}% · ${cost} sum. (Encolable)`,
-            "rgba(15, 23, 42, 0.92)",
-            ok ? "#22c55e" : "#f59e0b",
-            ok ? "#86efac" : "#fde68a"
-        );
-    }
-}
-
-function renderTimelineTree() {
-    const count = Module._get_history_node_count();
-    document.getElementById("lblTreeNodes").textContent = `Nodos: ${count}`;
-    if (count <= 0) return;
-
-    const ptr = Module._get_history_tree_ptr();
-    const raw = new Int32Array(Module.HEAP32.buffer, ptr, count * 5);
-
-    const nodes = [];
-    const childrenMap = {};
-    for (let i = 0; i < count; i++) {
-        const id = raw[i * 5 + 0];
-        const parentId = raw[i * 5 + 1];
-        const tick = raw[i * 5 + 2];
-        const kind = raw[i * 5 + 3];
-        const isCurrent = raw[i * 5 + 4] === 1;
-        nodes.push({ id, parentId, tick, kind, isCurrent, depth: 0, lane: 0 });
-        if (!childrenMap[parentId]) childrenMap[parentId] = [];
-        childrenMap[parentId].push(id);
-    }
-
-    let nextLane = 0;
-    let maxDepth = 0;
-    function layoutSubtree(id, depth, lane) {
-        const node = nodes[id];
-        node.depth = depth;
-        node.lane = lane;
-        if (depth > maxDepth) maxDepth = depth;
-        const kids = childrenMap[id] || [];
-        kids.forEach((childId, idx) => {
-            const childLane = idx === 0 ? lane : ++nextLane;
-            layoutSubtree(childId, depth + 1, childLane);
-        });
-    }
-    layoutSubtree(0, 0, 0);
-
-    const stepX = 36;
-    const stepY = 20;
-    const padX = 20;
-    const padY = 18;
-    timelineCanvas.width = Math.max(timelineCanvas.parentElement.clientWidth, (maxDepth + 2) * stepX + padX);
-    timelineCanvas.height = Math.max(60, (nextLane + 1) * stepY + padY * 2);
-
-    timeCtx.fillStyle = "#0f172a";
-    timeCtx.fillRect(0, 0, timelineCanvas.width, timelineCanvas.height);
-
-    timeCtx.strokeStyle = "#475569";
-    timeCtx.lineWidth = 1.5;
-    for (const n of nodes) {
-        if (n.parentId < 0) continue;
-        const p = nodes[n.parentId];
-        const x1 = padX + p.depth * stepX;
-        const y1 = padY + p.lane * stepY;
-        const x2 = padX + n.depth * stepX;
-        const y2 = padY + n.lane * stepY;
-        timeCtx.beginPath();
-        timeCtx.moveTo(x1, y1);
-        timeCtx.bezierCurveTo(x1 + stepX * 0.5, y1, x2 - stepX * 0.5, y2, x2, y2);
-        timeCtx.stroke();
-    }
-
-    timelineNodePositions = [];
-    for (const n of nodes) {
-        const x = padX + n.depth * stepX;
-        const y = padY + n.lane * stepY;
-        const r = n.isCurrent ? 7 : 5;
-        timelineNodePositions.push({ id: n.id, x, y, r: 10 });
-
-        let fill = "#64748b";
-        if (n.kind === 1) fill = "#3b82f6";
-        else if (n.kind === 2) fill = "#f59e0b";
-        if (n.isCurrent) fill = "#10b981";
-
-        timeCtx.fillStyle = fill;
-        timeCtx.beginPath();
-        timeCtx.arc(x, y, r, 0, Math.PI * 2);
-        timeCtx.fill();
-
-        if (n.isCurrent) {
-            timeCtx.strokeStyle = "#ffffff";
-            timeCtx.lineWidth = 2;
-            timeCtx.stroke();
-            timelineCanvas.parentElement.scrollLeft = Math.max(0, x - timelineCanvas.parentElement.clientWidth + 80);
-        }
-
-        timeCtx.fillStyle = "#cbd5e1";
-        timeCtx.font = "9px monospace";
-        timeCtx.textAlign = "center";
-        timeCtx.fillText(`T${n.tick}`, x, y + 14);
-    }
-}
-
-timelineCanvas.addEventListener("click", (evt) => {
-    const rect = timelineCanvas.getBoundingClientRect();
-    const mx = evt.clientX - rect.left;
-    const my = evt.clientY - rect.top;
-    for (const np of timelineNodePositions) {
-        if (Math.hypot(mx - np.x, my - np.y) <= np.r) {
-            stopSimulation();
-            if (Module._jump_to_history_node(np.id) === 1) {
-                refreshTeamSelectors();
-                recordTelemetryPoint();
-                renderTimelineTree();
-                renderAll();
-            }
-            break;
-        }
-    }
+// --- Eventos de Raton y Teclado ---
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("wheel", e => {
+  if (screenState !== "playing") return;
+  const factor = e.deltaY < 0 ? 1.15 : 0.87;
+  const newZoom = Math.max(3, Math.min(36, camZoom * factor));
+  camX = e.clientX - (e.clientX - camX) * (newZoom / camZoom);
+  camY = e.clientY - (e.clientY - camY) * (newZoom / camZoom);
+  camZoom = newZoom;
 });
 
-function refreshTeamSelectors() {
-    const count = Module._get_team_count();
-    const selBrush = document.getElementById("selActiveTeamBrush");
-    const selCfg = document.getElementById("selConfigTeam");
-    const prevBrush = selBrush.value;
-    const prevCfg = selCfg.value;
+canvas.addEventListener("mousedown", e => {
+  if (screenState !== "playing") return;
+  if (e.button === 1) { isPanning = true; panStartX = e.clientX - camX; panStartY = e.clientY - camY; return; }
+  const cell = screenToCell(e.clientX, e.clientY);
+  if (!cell) return;
+  const mode = Module._get_game_mode();
 
-    selBrush.innerHTML = "";
-    selCfg.innerHTML = "";
-    for (let t = 1; t <= count; t++) {
-        if (Module._is_team_active(t) === 1) {
-            const o1 = document.createElement("option");
-            o1.value = t; o1.textContent = `Equipo ${t}`;
-            selBrush.appendChild(o1);
-            const o2 = document.createElement("option");
-            o2.value = t; o2.textContent = `Equipo ${t}`;
-            selCfg.appendChild(o2);
-        }
+  if (mode === 3) {
+    if (e.button === 0) {
+      isDraggingLeft = true;
+      Module._sandbox_begin_edit();
+      paintSandboxAt(cell);
     }
-    if (prevBrush && selBrush.querySelector(`option[value="${prevBrush}"]`)) selBrush.value = prevBrush;
-    if (prevCfg && selCfg.querySelector(`option[value="${prevCfg}"]`)) selCfg.value = prevCfg;
-    loadTeamConfigToUI();
-}
+    return;
+  }
 
-function loadTeamConfigToUI() {
-    const t = Number(document.getElementById("selConfigTeam").value);
-    if (!t) return;
-    document.getElementById("inpTeamColor").value = getTeamHexColor(t);
-    document.getElementById("cfgDir0").value = Math.round(Module._get_team_config_param(t, 0));
-    document.getElementById("cfgDir1").value = Math.round(Module._get_team_config_param(t, 1));
-    document.getElementById("cfgDir2").value = Math.round(Module._get_team_config_param(t, 2));
-    document.getElementById("cfgDir3").value = Math.round(Module._get_team_config_param(t, 3));
-    document.getElementById("cfgTau").value = Number(Module._get_team_config_param(t, 4)).toFixed(3);
-    document.getElementById("cfgPeriod").value = Math.round(Module._get_team_config_param(t, 5));
-    document.getElementById("cfgMaxArea").value = Math.round(Module._get_team_config_param(t, 6));
-    document.getElementById("cfgFriction").value = Number(Module._get_team_config_param(t, 7)).toFixed(4);
-    document.getElementById("cfgMultiDir").checked = Module._get_team_config_param(t, 8) >= 0.5;
-    document.getElementById("cfgRegen").value = Number(Module._get_team_config_param(t, 9)).toFixed(2);
-    document.getElementById("cfgMaxTroops").value = Number(Module._get_team_config_param(t, 10)).toFixed(1);
-    document.getElementById("cfgOrganic").checked = Module._get_team_config_param(t, 11) >= 0.5;
-    document.getElementById("cfgAutoCity").checked = Module._get_team_config_param(t, 12) >= 0.5;
-    document.getElementById("cfgEqPop").value = Number(Module._get_team_config_param(t, 13)).toFixed(1);
-    document.getElementById("cfgTransitMaxW").value = Number(Module._get_team_config_param(t, 14)).toFixed(1);
-    document.getElementById("cfgTransitK").value = Math.round(Module._get_team_config_param(t, 15));
-    document.getElementById("cfgSupplyRad").value = Math.round(Module._get_team_config_param(t, 16));
-    document.getElementById("cfgSurgeThresh").value = Number(Module._get_team_config_param(t, 17)).toFixed(1);
-    document.getElementById("cfgBattleDur").value = Math.round(Module._get_team_config_param(t, 18));
-    document.getElementById("cfgBattleLeth").value = Number(Module._get_team_config_param(t, 19)).toFixed(2);
-    document.getElementById("cfgDefMult").value = Number(Module._get_team_config_param(t, 20)).toFixed(2);
-}
+  if (e.button === 2) {
+    Module._cmd_intervention(1, cell.x, cell.y);
+    if (mode === 5 && tutorialStep === 3) { tutorialStep = 4; updateTutorialProgress(); }
+    return;
+  }
 
-function serializeCurrentWorld() {
-    const w = Module._get_width();
-    const h = Module._get_height();
-    const teamCount = Module._get_team_count();
-    const teams = [];
-
-    for (let t = 1; t <= teamCount; t++) {
-        if (Module._is_team_active(t) === 1) {
-            teams.push({
-                id: t,
-                color: getTeamHexColor(t),
-                order: [
-                    Math.round(Module._get_team_config_param(t, 0)),
-                    Math.round(Module._get_team_config_param(t, 1)),
-                    Math.round(Module._get_team_config_param(t, 2)),
-                    Math.round(Module._get_team_config_param(t, 3))
-                ],
-                tau: Module._get_team_config_param(t, 4),
-                emissionPeriod: Math.round(Module._get_team_config_param(t, 5)),
-                maxArea: Math.round(Module._get_team_config_param(t, 6)),
-                friction: Module._get_team_config_param(t, 7),
-                multiDir: Module._get_team_config_param(t, 8) >= 0.5,
-                regenRate: Module._get_team_config_param(t, 9),
-                maxTroops: Module._get_team_config_param(t, 10),
-                organic: Module._get_team_config_param(t, 11) >= 0.5,
-                autoCity: Module._get_team_config_param(t, 12) >= 0.5,
-                eqPop: Module._get_team_config_param(t, 13),
-                transitMaxW: Module._get_team_config_param(t, 14),
-                transitK: Math.round(Module._get_team_config_param(t, 15)),
-                supplyRad: Math.round(Module._get_team_config_param(t, 16)),
-                surgeThresh: Module._get_team_config_param(t, 17),
-                battleDur: Math.round(Module._get_team_config_param(t, 18)),
-                battleLeth: Module._get_team_config_param(t, 19),
-                defMult: Module._get_team_config_param(t, 20)
-            });
-        }
+  if (e.button === 0) {
+    if (activeIntervention > 0) {
+      Module._cmd_intervention(activeIntervention, cell.x, cell.y);
+      if (mode === 5 && activeIntervention === 1 && tutorialStep === 3) { tutorialStep = 4; updateTutorialProgress(); }
+      activeIntervention = 0;
+      document.querySelectorAll(".btn-action").forEach(b => b.classList.remove("active"));
+      return;
     }
-
-    const rle = [];
-    let lastKey = null, runCount = 0, lastTuple = null;
-    for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const terrain = Module._get_cell_terrain(x, y);
-            const team = Module._get_cell_team(x, y);
-            const troopsFP = Module._get_cell_troops_fp(x, y);
-            const growth = Module._get_cell_growth_factor(x, y);
-            const flowDir = Module._get_cell_flow_dir(x, y);
-            const key = `${terrain}|${team}|${troopsFP}|${growth}|${flowDir}`;
-            if (key === lastKey) {
-                runCount++;
-            } else {
-                if (lastTuple) rle.push([runCount, ...lastTuple]);
-                lastKey = key;
-                lastTuple = [terrain, team, troopsFP, growth, flowDir];
-                runCount = 1;
-            }
-        }
-    }
-    if (lastTuple) rle.push([runCount, ...lastTuple]);
-    return { version: 4, width: w, height: h, teams, rle };
-}
-
-function loadSerializedWorld(data) {
-    stopSimulation();
-    Module._init_blank_map(data.width, data.height);
-
-    if (Array.isArray(data.teams)) {
-        for (const tc of data.teams) {
-            const rgb = hexToRgb(tc.color || "#3b82f6");
-            Module._set_team_color(tc.id, rgb.r, rgb.g, rgb.b);
-            Module._set_team_config(
-                tc.id, tc.order[0], tc.order[1], tc.order[2], tc.order[3],
-                tc.tau, tc.emissionPeriod, tc.maxArea, tc.friction,
-                tc.multiDir ? 1 : 0, tc.regenRate, tc.maxTroops,
-                tc.organic !== false ? 1 : 0,
-                tc.autoCity !== false ? 1 : 0,
-                tc.eqPop || 5.0,
-                tc.transitMaxW !== undefined ? tc.transitMaxW : 16.0,
-                tc.transitK || 32,
-                tc.supplyRad !== undefined ? tc.supplyRad : 2,
-                tc.surgeThresh !== undefined ? tc.surgeThresh : 8.0,
-                tc.battleDur !== undefined ? tc.battleDur : 3,
-                tc.battleLeth !== undefined ? tc.battleLeth : 0.25,
-                tc.defMult !== undefined ? tc.defMult : 1.0
-            );
-        }
-    }
-
-    let cellIdx = 0;
-    const w = data.width;
-    for (const run of data.rle) {
-        const count = run[0];
-        const terrain = run[1];
-        const team = run[2];
-        const troopsFP = data.version >= 3 ? run[3] : Math.round((run[3] || 1) * 1024);
-        const growth = run.length > 4 ? run[4] : 64;
-        const flowDir = run.length > 5 ? run[5] : 3;
-        for (let i = 0; i < count; i++) {
-            Module._set_cell_exact(cellIdx % w, Math.floor(cellIdx / w), terrain, team, troopsFP, growth, flowDir);
-            cellIdx++;
-        }
-    }
-
-    Module._commit_edit_transaction();
-    telemetryHistory = [];
-    refreshTeamSelectors();
-    resetCamera();
-    recordTelemetryPoint();
-    renderTimelineTree();
-    renderAll();
-}
-
-function getSavedScenariosMap() {
-    try { return JSON.parse(localStorage.getItem(STORAGE_SCENARIOS_KEY) || "{}"); }
-    catch (_) { return {}; }
-}
-
-function refreshScenarioDropdown() {
-    const sel = document.getElementById("selScenario");
-    const prev = sel.value;
-    sel.innerHTML = `
-        <option value="__sandbox">Sandbox Organico y Ciudades (80x60)</option>
-        <option value="__sandbox_large">Prueba de Rendimiento (250x250)</option>
-        <option value="__sandbox_xl">Prueba Extrema (400x400)</option>
-        <option value="__xor_10">Compuerta XOR (A=1, B=0)</option>
-        <option value="__xor_01">Compuerta XOR (A=0, B=1)</option>
-        <option value="__xor_11">Compuerta XOR (A=1, B=1)</option>
-        <option value="__xor_00">Compuerta XOR (A=0, B=0)</option>
-    `;
-    const saved = getSavedScenariosMap();
-    for (const name of Object.keys(saved)) {
-        const opt = document.createElement("option");
-        opt.value = "custom:" + name;
-        opt.textContent = "[Guardado] " + name;
-        sel.appendChild(opt);
-    }
-    if (prev && sel.querySelector(`option[value="${prev}"]`)) sel.value = prev;
-}
-
-function recordTelemetryPoint() {
-    if (appGameMode !== "sandbox") return;
-    const count = Module._get_team_count();
-    const areas = {};
-    for (let t = 1; t <= count; t++) {
-        if (Module._is_team_active(t) === 1) areas[t] = Module._get_team_area(t);
-    }
-    telemetryHistory.push({ tick: Module._get_tick(), areas });
-    if (telemetryHistory.length > MAX_HISTORY_POINTS) telemetryHistory.shift();
-    renderTelemetry();
-}
-
-function renderTelemetry() {
-    const tbody = document.getElementById("telemetryTableBody");
-    tbody.innerHTML = "";
-    const count = Module._get_team_count();
-    const activeTeams = [];
-
-    for (let t = 1; t <= count; t++) {
-        if (Module._is_team_active(t) === 1) {
-            activeTeams.push(t);
-            const tr = document.createElement("tr");
-            tr.innerHTML = `
-                <td><span class="swatch" style="background:${getTeamHexColor(t)}"></span>Eq.${t}</td>
-                <td>${Module._get_team_nation_count(t)}</td>
-                <td>${Module._get_team_city_count(t)}</td>
-                <td>${Module._get_team_area(t)}</td>
-                <td>${Module._get_team_troops(t).toFixed(1)}</td>
-            `;
-            tbody.appendChild(tr);
-        }
-    }
-
-    const cw = telemetryCanvas.width, ch = telemetryCanvas.height;
-    telCtx.fillStyle = "#0b1120";
-    telCtx.fillRect(0, 0, cw, ch);
-    if (telemetryHistory.length < 2) return;
-
-    let maxArea = 10;
-    for (const pt of telemetryHistory) {
-        for (const t of activeTeams) {
-            if ((pt.areas[t] || 0) > maxArea) maxArea = pt.areas[t];
-        }
-    }
-    const pad = 8;
-    const stepX = (cw - pad * 2) / (telemetryHistory.length - 1);
-    for (const t of activeTeams) {
-        telCtx.strokeStyle = getTeamHexColor(t);
-        telCtx.lineWidth = 2;
-        telCtx.beginPath();
-        telemetryHistory.forEach((pt, idx) => {
-            const x = pad + idx * stepX;
-            const y = ch - pad - ((pt.areas[t] || 0) / maxArea) * (ch - pad * 2);
-            if (idx === 0) telCtx.moveTo(x, y); else telCtx.lineTo(x, y);
-        });
-        telCtx.stroke();
-    }
-}
-
-function simulationLoop(timestamp) {
-    if (!isRunning) return;
-    const fps = isTacticalMode()
-        ? (campFastForward ? 18 : 6)
-        : Number(document.getElementById("rngFps").value);
-    if (timestamp - lastFrameTime >= 1000 / fps) {
-        lastFrameTime = timestamp;
-        const batch = isTacticalMode() ? 1 : Number(document.getElementById("rngBatch").value);
-        const recUndo = isTacticalMode() ? 0 : (document.getElementById("chkTickUndo").checked ? 1 : 0);
-        Module._step_batch(batch, recUndo);
-        if (appGameMode === "sandbox") {
-            recordTelemetryPoint();
-            if (recUndo) renderTimelineTree();
-        }
-        renderAll();
-        if (isTacticalMode()) checkTacticalEndUI();
-    }
-    animFrameId = requestAnimationFrame(simulationLoop);
-}
-
-function startSimulation() {
-    if (isRunning) return;
-    isRunning = true;
-    btnPlay.textContent = "Pausar";
-    if (btnTacticalPause) btnTacticalPause.textContent = "Pausar";
-    lastFrameTime = performance.now();
-    animFrameId = requestAnimationFrame(simulationLoop);
-}
-
-function stopSimulation() {
-    isRunning = false;
-    btnPlay.textContent = "Iniciar";
-    if (btnTacticalPause) btnTacticalPause.textContent = "Reanudar";
-    if (animFrameId !== null) {
-        cancelAnimationFrame(animFrameId);
-        animFrameId = null;
-    }
-}
-
-function setActiveTool(tool) {
-    activeTool = tool;
-    document.querySelectorAll(".tool-btn").forEach(b => b.classList.toggle("active-tool", b.dataset.tool === tool));
-    document.getElementById("shapeFillRow").style.display = (tool === "rect" || tool === "circle") ? "flex" : "none";
-    document.getElementById("dispatchControls").style.display = (tool === "dispatch") ? "block" : "none";
-    canvas.style.cursor = (tool === "pan") ? "grab" : "crosshair";
-}
-
-function setTacticalAction(action) {
-    campOriginCell = null;
-    const hint = document.getElementById("lblCampActionHint");
-
-    if (action === "city") {
-        stopSimulation();
-        Module._compute_city_candidates(getPlayerTeamId());
-        campCityPaused = true;
-        document.getElementById("cityPauseBanner").classList.add("visible");
-        hint.textContent = "Seleccione una celda candidata verde para fundar una nueva Ciudad (60 suministros).";
-        renderAll();
-        return;
-    }
-
-    if (campCityPaused) {
-        campCityPaused = false;
-        document.getElementById("cityPauseBanner").classList.remove("visible");
-        startSimulation();
-    }
-
-    campAction = action;
-    document.querySelectorAll(".camp-tool").forEach(b => b.classList.toggle("active-tool", b.dataset.ctool === action));
-
-    const ctxBar = document.getElementById("tacticalContextBar");
-    const groups = {
-        directed: document.getElementById("ctxDirected"),
-        invade: document.getElementById("ctxInvade"),
-        produce: document.getElementById("ctxProduce")
-    };
-    Object.values(groups).forEach(el => el.classList.remove("active"));
-    if (groups[action]) {
-        groups[action].classList.add("active");
-        ctxBar.classList.add("visible");
-    } else {
-        ctxBar.classList.remove("visible");
-    }
-
-    const hints = {
-        directed: "Envio dirigido: requiere excedente local de tropas. Si aun falta, la orden se encola automaticamente.",
-        invade: "Invasion Bresenham: clic en su nacion y luego en el punto destino. Si aun falta costo o CD, se encola.",
-        produce: "Produccion urbana: seleccione una Ciudad propia y luego la celda objetivo.",
-        fortify: "Fortificar (30 sum.): clic en celda H propia o clic en una nacion enemiga para sellar la frontera.",
-        road: "Camino T (15 sum.): haga clic sobre terreno no habitable (N) para abrir un corredor rapido.",
-        aa: "Bateria Antiaerea (45 sum.): seleccione una celda propia para proteger el espacio aereo local.",
-        scorch: "Tierra Arrasada (20 sum.): sacrifique una celda propia para negar una cruz de 5 celdas por 35 ticks.",
-        cancelProd: "Cancelar produccion: haga clic sobre una Ciudad propia con produccion en curso."
-    };
-    hint.textContent = hints[action] || "Seleccione una accion tactica.";
-    renderAll();
-}
-
-function getMaterialAuxParam() {
-    const mode = Number(document.getElementById("selMaterial").value);
-    if (mode === 9) return Number(document.getElementById("selFlowDir").value);
-    if (mode === 10) return Number(document.getElementById("rngGrowthBrush").value);
-    return 0;
-}
-
-function applyBrushPoint(x, y) {
-    const mode = Number(document.getElementById("selMaterial").value);
-    const teamId = Number(document.getElementById("selActiveTeamBrush").value) || 1;
-    Module._paint_cell_raw(x, y, mode, teamId, getMaterialAuxParam());
-}
-
-function updateInspectorText(cell) {
-    const terrain = Module._get_cell_terrain(cell.x, cell.y);
-    const team = Module._get_cell_team(cell.x, cell.y);
-    const troops = Module._get_cell_troops_fp(cell.x, cell.y) / 1024;
-    const cityDist = Module._get_cell_city_dist(cell.x, cell.y);
-    const supplyStr = cityDist === 255 ? "Sin ciudad" : `${cityDist} celdas`;
-
-    if (isTacticalMode()) {
-        const w = Module._get_width(), h = Module._get_height();
-        const meta = new Uint16Array(Module.HEAPU16.buffer, Module._get_meta_buffer(), w * h * 4);
-        const flags = meta[(cell.y * w + cell.x) * 4 + 2];
-        const entrench = Module._get_cell_entrench ? Module._get_cell_entrench(cell.x, cell.y) : 0;
-        const tags = [];
-        if (flags & 512) tags.push("Cabeza de playa");
-        if (flags & 1024) tags.push("Arrasada");
-        if (flags & 32) tags.push("Desorganizada");
-        if (flags & 8192) tags.push("Aura Bastion +35%");
-        if (flags & 4096) tags.push("Sin ciudad");
-        if (flags & 16384) tags.push("Retaguardia vulnerable");
-        let extra = "";
-        if (team > 0 && Module._get_cell_attack_mult) {
-            extra += ` | Atq. nacion: ${Module._get_cell_attack_mult(cell.x, cell.y).toFixed(2)}x`;
-        }
-        if (campAction === "invade" && team === getPlayerTeamId() && Module._get_invasion_cost) {
-            const dynCost = Module._get_invasion_cost(cell.x, cell.y);
-            if (dynCost > 0) extra += ` | Costo invasion: ${dynCost} sum.`;
-        }
-        if (tags.length > 0) extra += ` | [${tags.join(", ")}]`;
-        lblInspector.textContent =
-            `(${cell.x}, ${cell.y}) | ${TERRAIN_NAMES[terrain]} | Eq: ${team || "-"} | ` +
-            `Tropas: ${troops.toFixed(1)} | Atrinch.: ${entrench}t | Dist. Ciudad: ${supplyStr}${extra}`;
-    } else {
-        const nId = Module._get_cell_nation_id(cell.x, cell.y);
-        const nSize = Module._get_cell_nation_size(cell.x, cell.y);
-        const gf = Module._get_cell_growth_factor(cell.x, cell.y);
-        lblInspector.textContent =
-            `(${cell.x}, ${cell.y}) | ${TERRAIN_NAMES[terrain]} | Fertilidad: ${(gf / 64).toFixed(2)}x | ` +
-            `Eq: ${team || "-"} | Nacion #${nId} (${nSize}) | Tropas: ${troops.toFixed(1)} | Dist. Ciudad: ${supplyStr}`;
-    }
-}
-
-function refreshTacticalHUD() {
-    if (!isTacticalMode()) return;
-    const pTeam = getPlayerTeamId();
-    const treas = Module._get_team_treasury(pTeam);
-    const inc = Module._get_team_income(pTeam);
-    const prodCities = Module._get_team_productive_cities(pTeam);
-    const totCities = Module._get_team_city_count(pTeam);
-
-    const elT = document.getElementById("lblTreasury");
-    const elI = document.getElementById("lblIncome");
-    if (elT) elT.textContent = Math.floor(treas).toString();
-    if (elI) elI.textContent = `+${inc.toFixed(1)}`;
-    if (lblTacticalCities) lblTacticalCities.textContent = `${prodCities}/${totCities}`;
-
-    if (Module._get_team_experience && Module._get_team_xp_bonus_pct) {
-        const elXP = document.getElementById("lblXP");
-        const elXPB = document.getElementById("lblXpBonus");
-        if (elXP) elXP.textContent = Module._get_team_experience(pTeam).toFixed(1);
-        if (elXPB) elXPB.textContent = `+${Module._get_team_xp_bonus_pct(pTeam)}%`;
-    }
-
-    if (Module._get_queued_order_count) {
-        const qCount = Module._get_queued_order_count();
-        const btnQ = document.getElementById("btnClearQueue");
-        const lblQ = document.getElementById("lblQueueCount");
-        if (lblQ) lblQ.textContent = String(qCount);
-        if (btnQ) btnQ.classList.toggle("has-items", qCount > 0);
-    }
-
-    if (appGameMode === "survival" && Module._get_survival_wave) {
-        const wEl = document.getElementById("lblWave");
-        if (wEl) wEl.textContent = String(Module._get_survival_wave());
-    }
-
-    const invEl = document.getElementById("lblInvasionStatus");
-    if (invEl && Module._get_team_invasion_ticks) {
-        const remInv = Module._get_team_invasion_ticks(pTeam);
-        invEl.textContent = remInv > 0 ? `Ofensiva activa: ${remInv}t` : "";
-    }
-
-    // Actualizar enfriamientos visibles en la paleta tactica
-    if (Module._get_action_cooldown) {
-        document.querySelectorAll(".pal-btn[data-cd]").forEach(btn => {
-            const cdIdx = Number(btn.dataset.cd);
-            const rem = Module._get_action_cooldown(pTeam, cdIdx);
-            const cdSpan = btn.querySelector(".pal-cd");
-            if (rem > 0) {
-                btn.classList.add("cooling");
-                if (cdSpan) cdSpan.textContent = `CD ${rem}t`;
-            } else {
-                btn.classList.remove("cooling");
-                if (cdSpan) cdSpan.textContent = "";
-            }
-        });
-    }
-
-    // Actualizar panel de Mejoras solo si esta desplegado
-    const dUpg = document.getElementById("drawerUpgrades");
-    if (dUpg && !dUpg.classList.contains("hidden")) {
-        document.querySelectorAll(".buy-upg-btn").forEach(btn => {
-            const s = Number(btn.dataset.stat);
-            const lvl = Module._get_upgrade_level(s);
-            const cost = Module._get_upgrade_cost(s);
-            if (cost === 0) {
-                btn.textContent = `${UPGRADE_LABELS[s]} — MAX (Nv.5)`;
-                btn.disabled = true;
-            } else {
-                btn.textContent = `${UPGRADE_LABELS[s]} — Nv.${lvl} (${cost} sum.)`;
-                btn.disabled = treas < cost;
-            }
-        });
-    }
-
-    // Actualizar panel de Estado solo si esta desplegado
-    const dStat = document.getElementById("drawerStats");
-    if (dStat && !dStat.classList.contains("hidden")) {
-        const tbody = document.getElementById("campStatsBody");
-        tbody.innerHTML = "";
-        const count = Module._get_team_count();
-        for (let t = 1; t <= count; t++) {
-            if (Module._is_team_active(t) === 1) {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td><span class="swatch" style="background:${getTeamHexColor(t)}"></span>Eq.${t}</td>
-                    <td>${Module._get_team_city_count(t)}(${Module._get_team_productive_cities(t)})</td>
-                    <td>${Module._get_team_area(t)}</td>
-                    <td>${Module._get_team_troops(t).toFixed(0)}</td>
-                    <td>${Math.floor(Module._get_team_treasury(t))}</td>
-                `;
-                tbody.appendChild(tr);
-            }
-        }
-    }
-}
-
-function handleTacticalClick(cell) {
-    const pTeam = getPlayerTeamId();
-    const hint = document.getElementById("lblCampActionHint");
-
-    if (campCityPaused) {
-        if (Module._cmd_found_city_at(cell.x, cell.y, pTeam) === 1) {
-            campCityPaused = false;
-            document.getElementById("cityPauseBanner").classList.remove("visible");
-            hint.textContent = "Ciudad fundada exitosamente.";
-            renderAll();
-            startSimulation();
-        } else {
-            hint.textContent = "Seleccione una de las celdas verdes resaltadas (requiere 60 suministros y enfriamiento listo).";
-        }
-        return;
-    }
-
-    if (campAction === "directed") {
-        if (!campOriginCell) {
-            if (Module._get_cell_team(cell.x, cell.y) === pTeam) {
-                campOriginCell = cell;
-                hint.textContent = `Origen (${cell.x}, ${cell.y}) fijado. Seleccione la celda destino.`;
-            } else {
-                hint.textContent = "Seleccione primero una celda propia como origen.";
-            }
-        } else {
-            const amt = Number(document.getElementById("selCampSendAmt").value);
-            const res = Module._cmd_dispatch_directed(campOriginCell.x, campOriginCell.y, cell.x, cell.y, amt);
-            if (res === 1) hint.textContent = "Peloton dirigido despachado.";
-            else if (res === 2) hint.textContent = "Envio encolado: se lanzara automaticamente al completar excedente, suministros y enfriamiento.";
-            else hint.textContent = "Envio no valido (ruta bloqueada o cola llena de 3 ordenes).";
-            campOriginCell = null;
-        }
-    } else if (campAction === "road") {
-        const ok = Module._cmd_build_road(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Camino T construido sobre terreno no habitable."
-            : "Solo se construye sobre celdas N (requiere 15 suministros y enfriamiento listo).";
-    } else if (campAction === "fortify") {
-        const ok = Module._cmd_fortify_cell(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Fortificacion aplicada."
-            : "Seleccione una celda H propia o una nacion enemiga adyacente (30 sum. por celda).";
-    } else if (campAction === "aa") {
-        const ok = Module._cmd_build_aa(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Bateria Antiaerea desplegada."
-            : "Seleccione una celda propia sin AA (requiere 45 suministros).";
-    } else if (campAction === "invade") {
-        if (!campOriginCell) {
-            if (Module._get_cell_team(cell.x, cell.y) === pTeam) {
-                campOriginCell = cell;
-                const dynCost = Module._get_invasion_cost ? Module._get_invasion_cost(cell.x, cell.y) : 20;
-                hint.textContent = `Nacion fijada en (${cell.x}, ${cell.y}) · Costo: ${dynCost} sum. Apunte al objetivo para trazar la linea de invasion.`;
-            } else {
-                hint.textContent = "Seleccione primero una celda propia para fijar la nacion atacante.";
-            }
-        } else {
-            const res = Module._cmd_start_invasion_to(campOriginCell.x, campOriginCell.y, cell.x, cell.y);
-            if (res === 1) hint.textContent = `Ofensiva Bresenham lanzada hacia (${cell.x}, ${cell.y}).`;
-            else if (res === 2) hint.textContent = "Ofensiva encolada: se iniciara automaticamente al disponer de suministros y enfriamiento.";
-            else hint.textContent = "Seleccione un objetivo distinto al origen (o libere espacio en la cola).";
-            campOriginCell = null;
-        }
-    } else if (campAction === "scorch") {
-        const ok = Module._cmd_scorched_earth(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Tierra arrasada aplicada en cruz de 5 celdas durante 35 ticks."
-            : "Seleccione una celda propia (requiere 20 suministros y enfriamiento listo).";
-    } else if (campAction === "produce") {
-        if (!campOriginCell) {
-            if (Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
-                campOriginCell = cell;
-                hint.textContent = `Ciudad (${cell.x}, ${cell.y}) seleccionada. Haga clic en la celda objetivo.`;
-            } else {
-                hint.textContent = "Seleccione primero una Ciudad propia (dorada).";
-            }
-        } else {
-            const uType = Number(document.getElementById("selCampUnitType").value);
-            const ok = Module._cmd_queue_production(campOriginCell.x, campOriginCell.y, uType, cell.x, cell.y);
-            hint.textContent = ok
-                ? "Produccion iniciada en la ciudad."
-                : "No se pudo iniciar (ciudad ocupada, fuera de alcance aereo o falta de suministros/tropas).";
-            campOriginCell = null;
-        }
-    } else if (campAction === "cancelProd") {
-        const ok = Module._cmd_cancel_production(cell.x, cell.y);
-        hint.textContent = ok ? "Produccion urbana cancelada." : "No hay produccion activa en esa celda.";
-    }
-    renderAll();
-}
-
-function startCampaignLevelUI(level) {
-    stopSimulation();
-    setAppMode("campaign");
-    lblModeBadge.textContent = `Campana · Nivel ${level}`;
-    document.getElementById("lblObjectiveSummary").textContent =
-        `Nivel ${level}: captura todas las ciudades enemigas y elimina las fuerzas rivales.`;
-    document.getElementById("mainMenuModal").classList.add("hidden");
-    document.getElementById("endGameModal").classList.add("hidden");
-
-    Module._init_campaign_level(level);
-    setTacticalAction("directed");
-    resizeCanvas();
-    resetCamera();
-    renderAll();
-    startSimulation();
-}
-
-function startSurvivalUI(explicitSeed) {
-    stopSimulation();
-    const seedEl = document.getElementById("inpSurvivalSeed");
-    const rawSeed = explicitSeed !== undefined ? explicitSeed : (seedEl ? Number(seedEl.value) : 2026);
-    currentSurvivalSeed = (rawSeed >>> 0) || 2026;
-    if (seedEl) seedEl.value = String(currentSurvivalSeed);
-
-    setAppMode("survival");
-    lblModeBadge.textContent = `Survival · #${currentSurvivalSeed}`;
-    document.getElementById("lblObjectiveSummary").textContent =
-        `Semilla #${currentSurvivalSeed}: resiste las oleadas costeras crecientes y conserva tu territorio insular.`;
-    document.getElementById("mainMenuModal").classList.add("hidden");
-    document.getElementById("endGameModal").classList.add("hidden");
-
-    Module._init_survival(currentSurvivalSeed);
-    setTacticalAction("directed");
-    resizeCanvas();
-    resetCamera();
-    renderAll();
-    startSimulation();
-}
-
-function enterSandboxModeUI() {
-    stopSimulation();
-    setAppMode("sandbox");
-    document.getElementById("mainMenuModal").classList.add("hidden");
-    document.getElementById("endGameModal").classList.add("hidden");
-
-    Module._init_sandbox(80, 60);
-    telemetryHistory = [];
-    refreshTeamSelectors();
-    setActiveTool("brush");
-    resizeCanvas();
-    resetCamera();
-    recordTelemetryPoint();
-    renderTimelineTree();
-    renderAll();
-}
-
-function checkTacticalEndUI() {
-    if (!isTacticalMode()) return;
-    const pTeam = getPlayerTeamId();
-    const st = Module._get_campaign_status();
-    const modal = document.getElementById("endGameModal");
-    const upgChoices = document.getElementById("upgradeChoices");
-    const btnRetry = document.getElementById("btnRetryLevel");
-    const survControls = document.getElementById("survivalEndControls");
-
-    if (appGameMode === "survival") {
-        const lost = st === 2 || (Module._get_tick() > 0 && Module._get_team_area(pTeam) === 0);
-        if (!lost) return;
-        stopSimulation();
-        const waves = Module._get_survival_wave ? Module._get_survival_wave() : 0;
-        document.getElementById("lblEndTitle").textContent = "Isla Caida";
-        document.getElementById("lblEndDesc").textContent =
-            `Tu nacion ha caido tras resistir ${waves} oleadas durante ${Module._get_tick()} ticks en la semilla #${currentSurvivalSeed}.`;
-        document.getElementById("inpSurvivalRestartSeed").value = String(currentSurvivalSeed);
-        upgChoices.style.display = "none";
-        btnRetry.style.display = "none";
-        survControls.style.display = "block";
-        modal.classList.remove("hidden");
-        return;
-    }
-
-    if (st === 0) return;
-    stopSimulation();
-    survControls.style.display = "none";
-    modal.classList.remove("hidden");
-
-    if (st === 1) {
-        const lvl = Module._get_campaign_level();
-        document.getElementById("lblEndTitle").textContent = lvl >= 4 ? "Campana Completada" : `Nivel ${lvl} Superado`;
-        document.getElementById("lblEndDesc").textContent =
-            "Seleccione una mejora permanente para su nacion antes de continuar al siguiente escenario.";
-        upgChoices.style.display = "grid";
-        btnRetry.style.display = "none";
-    } else {
-        document.getElementById("lblEndTitle").textContent = "Derrota Tactica";
-        document.getElementById("lblEndDesc").textContent =
-            "Su nacion ha sido eliminada. Puede reintentar el nivel conservando sus mejoras permanentes.";
-        upgChoices.style.display = "none";
-        btnRetry.style.display = "block";
-    }
-}
-
-canvas.addEventListener("mousedown", (evt) => {
-    const rect = canvas.getBoundingClientRect();
-    const sx = evt.clientX - rect.left;
-    const sy = evt.clientY - rect.top;
-
-    if (evt.button === 1 || spacePressed || (appGameMode === "sandbox" && activeTool === "pan")) {
-        isPanning = true;
-        panStartScreen = { x: sx, y: sy };
-        panStartCam = { x: camPanX, y: camPanY };
-        canvas.style.cursor = "grabbing";
-        return;
-    }
-    if (evt.button !== 0) return;
-
-    const cell = screenToCell(sx, sy);
-    const w = Module._get_width(), h = Module._get_height();
-    if (cell.x < 0 || cell.x >= w || cell.y < 0 || cell.y >= h) return;
-
-    if (isTacticalMode()) {
-        handleTacticalClick(cell);
-        return;
-    }
-    if (appGameMode !== "sandbox") return;
-
-    isPointerDown = true;
+    isDraggingLeft = true;
     dragStartCell = cell;
-    hoverCell = cell;
-
-    if (activeTool === "brush") {
-        Module._begin_edit_transaction();
-        applyBrushPoint(cell.x, cell.y);
-        lastBrushCell = cell;
-        renderAll();
-    } else if (activeTool === "fill") {
-        Module._begin_edit_transaction();
-        const mode = Number(document.getElementById("selMaterial").value);
-        const teamId = Number(document.getElementById("selActiveTeamBrush").value) || 1;
-        Module._flood_fill(cell.x, cell.y, mode, teamId, getMaterialAuxParam());
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    } else if (activeTool === "eraseNation") {
-        Module._begin_edit_transaction();
-        Module._erase_nation_at(cell.x, cell.y);
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    } else if (activeTool === "dispatch") {
-        const dir = Number(document.getElementById("selDispatchDir").value);
-        const frac = Number(document.getElementById("selDispatchFrac").value);
-        Module._dispatch_troops(cell.x, cell.y, dir, frac);
-        if (!isRunning) {
-            Module._step_batch(1, 1);
-            recordTelemetryPoint();
-            renderTimelineTree();
-        }
-        renderAll();
-    } else if (activeTool === "stamp" && blueprints[selectedBlueprintIdx]) {
-        Module._begin_edit_transaction();
-        const rotBp = getRotatedBlueprintCells(blueprints[selectedBlueprintIdx], blueprintRotation);
-        for (const c of rotBp.cells) {
-            Module._set_cell_exact(cell.x + c.dx, cell.y + c.dy, c.terrain, c.teamId, c.troopsFP, c.growth, c.flowDir);
-        }
-        Module._commit_edit_transaction();
-        refreshTeamSelectors();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    }
+    dragCurCell = cell;
+  }
 });
 
-canvas.addEventListener("mousemove", (evt) => {
-    const rect = canvas.getBoundingClientRect();
-    const sx = evt.clientX - rect.left;
-    const sy = evt.clientY - rect.top;
+canvas.addEventListener("mousemove", e => {
+  if (isPanning) { camX = e.clientX - panStartX; camY = e.clientY - panStartY; return; }
+  const cell = screenToCell(e.clientX, e.clientY);
+  hoverCell = cell;
+  const pill = document.getElementById("cursorPill");
+  if (screenState !== "playing" || !cell) { pill.classList.add("hidden"); return; }
 
-    if (isPanning) {
-        camPanX = panStartCam.x + (sx - panStartScreen.x);
-        camPanY = panStartCam.y + (sy - panStartScreen.y);
-        renderAll();
-        return;
-    }
+  const mode = Module._get_game_mode();
+  if (isDraggingLeft && mode === 3) paintSandboxAt(cell);
+  else if (isDraggingLeft) dragCurCell = cell;
 
-    const cell = screenToCell(sx, sy);
-    hoverCell = cell;
-    const w = Module._get_width(), h = Module._get_height();
-
-    if (cell.x >= 0 && cell.x < w && cell.y >= 0 && cell.y < h) {
-        updateInspectorText(cell);
-    }
-
-    if (appGameMode === "sandbox" && isPointerDown && activeTool === "brush") {
-        if (lastBrushCell && (cell.x !== lastBrushCell.x || cell.y !== lastBrushCell.y)) {
-            for (const p of computeLinePoints(lastBrushCell.x, lastBrushCell.y, cell.x, cell.y)) {
-                applyBrushPoint(p.x, p.y);
-            }
-            lastBrushCell = cell;
-            renderAll();
-        }
-    } else if (
-        (isTacticalMode() && campOriginCell) ||
-        (appGameMode === "sandbox" && (activeTool === "stamp" || isPointerDown)) ||
-        hoverCell
-    ) {
-        renderAll();
-    }
+  const ter = Module._get_cell_terrain(cell.x, cell.y);
+  const own = Module._get_cell_owner(cell.x, cell.y);
+  const pop = (Module._get_cell_pop_fp(cell.x, cell.y) / 1024).toFixed(1);
+  const flg = Module._get_cell_flags(cell.x, cell.y);
+  let txt = `${TERRAIN_NAMES[ter]}`;
+  if (own > 0) txt += ` · Nacion ${own} (${pop})`;
+  if (own > 1 && (flg & 2)) txt += " · RETAGUARDIA VULNERABLE (+XP)";
+  pill.textContent = txt;
+  pill.style.left = `${e.clientX + 14}px`;
+  pill.style.top = `${e.clientY + 14}px`;
+  pill.classList.remove("hidden");
 });
 
-window.addEventListener("mouseup", () => {
-    campFastForward = false;
-    if (isPanning) {
-        isPanning = false;
-        canvas.style.cursor = (appGameMode === "sandbox" && activeTool === "pan") ? "grab" : "crosshair";
-        return;
-    }
-    if (!isPointerDown || appGameMode !== "sandbox") return;
-
-    const mode = Number(document.getElementById("selMaterial").value);
-    const teamId = Number(document.getElementById("selActiveTeamBrush").value) || 1;
-    const aux = getMaterialAuxParam();
-    const filled = document.getElementById("chkShapeFilled").checked ? 1 : 0;
-
-    if (activeTool === "brush") {
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-    } else if (activeTool === "line" && dragStartCell && hoverCell) {
-        Module._begin_edit_transaction();
-        Module._paint_line(dragStartCell.x, dragStartCell.y, hoverCell.x, hoverCell.y, mode, teamId, aux);
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-    } else if (activeTool === "rect" && dragStartCell && hoverCell) {
-        Module._begin_edit_transaction();
-        Module._paint_rect(dragStartCell.x, dragStartCell.y, hoverCell.x, hoverCell.y, mode, teamId, aux, filled);
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-    } else if (activeTool === "circle" && dragStartCell && hoverCell) {
-        const r = Math.round(Math.hypot(hoverCell.x - dragStartCell.x, hoverCell.y - dragStartCell.y));
-        Module._begin_edit_transaction();
-        Module._paint_circle(dragStartCell.x, dragStartCell.y, r, mode, teamId, aux, filled);
-        Module._commit_edit_transaction();
-        recordTelemetryPoint();
-        renderTimelineTree();
-    } else if (activeTool === "capture" && dragStartCell && hoverCell) {
-        const w = Module._get_width(), h = Module._get_height();
-        const minX = Math.max(0, Math.min(dragStartCell.x, hoverCell.x));
-        const maxX = Math.min(w - 1, Math.max(dragStartCell.x, hoverCell.x));
-        const minY = Math.max(0, Math.min(dragStartCell.y, hoverCell.y));
-        const maxY = Math.min(h - 1, Math.max(dragStartCell.y, hoverCell.y));
-        const cells = [];
-        for (let y = minY; y <= maxY; y++) {
-            for (let x = minX; x <= maxX; x++) {
-                cells.push({
-                    dx: x - minX,
-                    dy: y - minY,
-                    terrain: Module._get_cell_terrain(x, y),
-                    teamId: Module._get_cell_team(x, y),
-                    troopsFP: Module._get_cell_troops_fp(x, y),
-                    growth: Module._get_cell_growth_factor(x, y),
-                    flowDir: Module._get_cell_flow_dir(x, y)
-                });
-            }
-        }
-        capturedRegion = { width: maxX - minX + 1, height: maxY - minY + 1, cells };
-        document.getElementById("lblCaptureStatus").textContent =
-            `Region capturada (${capturedRegion.width}x${capturedRegion.height}). Asigne nombre y pulse Guardar.`;
-    }
-
-    isPointerDown = false;
-    dragStartCell = null;
-    lastBrushCell = null;
-    renderAll();
+window.addEventListener("mouseup", e => {
+  if (e.button === 1) { isPanning = false; return; }
+  if (!isDraggingLeft) return;
+  isDraggingLeft = false;
+  const mode = Module._get_game_mode();
+  if (mode === 3) {
+    Module._sandbox_commit_edit();
+    document.getElementById("sbHistoryCount").textContent = `Nodos: ${Module._get_history_count()}`;
+    return;
+  }
+  if (dragStartCell && dragCurCell) {
+    const dist = Math.hypot(dragCurCell.x - dragStartCell.x, dragCurCell.y - dragStartCell.y);
+    if (dist >= 2) Module._cmd_set_vector(dragStartCell.x, dragStartCell.y, dragCurCell.x, dragCurCell.y);
+    else Module._cmd_set_focus(dragStartCell.x, dragStartCell.y);
+    if (mode === 5 && tutorialStep === 0) { tutorialStep = 1; updateTutorialProgress(); }
+  }
+  dragStartCell = dragCurCell = null;
 });
 
-canvas.addEventListener("wheel", (evt) => {
-    evt.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const mx = evt.clientX - rect.left;
-    const my = evt.clientY - rect.top;
-    const worldX = (mx - camPanX) / camZoom;
-    const worldY = (my - camPanY) / camZoom;
-    const factor = evt.deltaY < 0 ? 1.16 : 0.86;
-    camZoom = Math.max(0.8, Math.min(80, camZoom * factor));
-    camPanX = mx - worldX * camZoom;
-    camPanY = my - worldY * camZoom;
-    lblZoom.textContent = `${Math.round(camZoom * 10)}%`;
-    renderAll();
-}, { passive: false });
-
-minimapCanvas.addEventListener("mousedown", (evt) => {
-    const rect = minimapCanvas.getBoundingClientRect();
-    const w = Module._get_width(), h = Module._get_height();
-    const wx = ((evt.clientX - rect.left) / minimapCanvas.width) * w;
-    const wy = ((evt.clientY - rect.top) / minimapCanvas.height) * h;
-    camPanX = canvas.width / 2 - wx * camZoom;
-    camPanY = canvas.height / 2 - wy * camZoom;
-    renderAll();
-});
-
-window.addEventListener("keydown", (evt) => {
-    if (evt.target.tagName === "INPUT" || evt.target.tagName === "SELECT") return;
-
-    if (evt.key === "Shift" && isTacticalMode()) {
-        campFastForward = true;
-        return;
-    }
-
-    if (evt.key === "Escape" && isTacticalMode()) {
-        const hadAim = campOriginCell !== null;
-        campOriginCell = null;
-        closeTacticalDrawers();
-        if (campCityPaused) {
-            campCityPaused = false;
-            document.getElementById("cityPauseBanner").classList.remove("visible");
-            startSimulation();
-        } else if (!hadAim && Module._cmd_clear_order_queue) {
-            Module._cmd_clear_order_queue();
-            document.getElementById("lblCampActionHint").textContent = "Cola de ordenes vaciada.";
-        }
-        renderAll();
-        return;
-    }
-
-    if (isTacticalMode() && evt.key >= "1" && evt.key <= "9") {
-        const map = ["directed", "invade", "produce", "city", "fortify", "road", "aa", "scorch", "cancelProd"];
-        setTacticalAction(map[Number(evt.key) - 1]);
-        return;
-    }
-
-    if (appGameMode === "sandbox") {
-        if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "z") {
-            evt.preventDefault();
-            stopSimulation();
-            if (Module._undo_tick() === 1) {
-                recordTelemetryPoint();
-                renderTimelineTree();
-                renderAll();
-            }
-        } else if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "y") {
-            evt.preventDefault();
-            stopSimulation();
-            if (Module._redo_tick() === 1) {
-                recordTelemetryPoint();
-                renderTimelineTree();
-                renderAll();
-            }
-        } else if (evt.key.toLowerCase() === "r") {
-            blueprintRotation = (blueprintRotation + 1) % 4;
-            document.getElementById("lblRotation").textContent = `${blueprintRotation * 90}°`;
-            renderAll();
-        }
-    }
-
-    if (evt.code === "Space") {
-        evt.preventDefault();
-        spacePressed = true;
-        canvas.style.cursor = "grab";
-    }
-});
-
-window.addEventListener("keyup", (evt) => {
-    if (evt.key === "Shift") campFastForward = false;
-    if (evt.code === "Space") {
-        spacePressed = false;
-        canvas.style.cursor = (appGameMode === "sandbox" && activeTool === "pan") ? "grab" : "crosshair";
-    }
-});
-
-function setupUIListeners() {
-    document.querySelectorAll(".tab-btn").forEach(btn => {
-        btn.addEventListener("click", () => {
-            document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-            document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
-            btn.classList.add("active");
-            document.getElementById(btn.dataset.tab).classList.add("active");
-        });
-    });
-
-    document.querySelectorAll(".tool-btn").forEach(btn => {
-        btn.addEventListener("click", () => setActiveTool(btn.dataset.tool));
-    });
-
-    ["cfgDir0", "cfgDir1", "cfgDir2", "cfgDir3"].forEach(id => {
-        const el = document.getElementById(id);
-        DIR_LABELS.forEach((lbl, idx) => {
-            const opt = document.createElement("option");
-            opt.value = idx; opt.textContent = lbl;
-            el.appendChild(opt);
-        });
-    });
-
-    document.getElementById("selMaterial").addEventListener("change", (e) => {
-        const v = Number(e.target.value);
-        document.getElementById("flowDirBox").style.display = v === 9 ? "block" : "none";
-        document.getElementById("growthBrushBox").style.display = v === 10 ? "block" : "none";
-    });
-
-    document.getElementById("rngGrowthBrush").addEventListener("input", (e) => {
-        const v = Number(e.target.value);
-        document.getElementById("lblGrowthBrush").textContent = `${(v / 64).toFixed(2)}x (${v})`;
-    });
-
-    btnPlay.addEventListener("click", () => (isRunning ? stopSimulation() : startSimulation()));
-    btnTacticalPause.addEventListener("click", () => (isRunning ? stopSimulation() : startSimulation()));
-
-    document.getElementById("btnStep").addEventListener("click", () => {
-        stopSimulation();
-        Module._step_batch(Number(document.getElementById("rngBatch").value), 1);
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    });
-
-    document.getElementById("btnUndo").addEventListener("click", () => {
-        stopSimulation();
-        if (Module._undo_tick() === 1) {
-            recordTelemetryPoint();
-            renderTimelineTree();
-            renderAll();
-        }
-    });
-
-    document.getElementById("btnRedo").addEventListener("click", () => {
-        stopSimulation();
-        if (Module._redo_tick() === 1) {
-            recordTelemetryPoint();
-            renderTimelineTree();
-            renderAll();
-        }
-    });
-
-    document.getElementById("btnResetView").addEventListener("click", () => {
-        resetCamera();
-        renderAll();
-    });
-
-    document.getElementById("rngFps").addEventListener("input", e => {
-        document.getElementById("lblFps").textContent = e.target.value;
-    });
-    document.getElementById("rngBatch").addEventListener("input", e => {
-        document.getElementById("lblBatch").textContent = e.target.value;
-    });
-
-    document.getElementById("btnCreateBlank").addEventListener("click", () => {
-        stopSimulation();
-        const w = Math.max(5, Math.min(500, Number(document.getElementById("inpNewW").value) || 200));
-        const h = Math.max(5, Math.min(500, Number(document.getElementById("inpNewH").value) || 200));
-        Module._init_blank_map(w, h);
-        telemetryHistory = [];
-        refreshTeamSelectors();
-        resetCamera();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    });
-
-    document.getElementById("btnLoadScenario").addEventListener("click", () => {
-        stopSimulation();
-        const val = document.getElementById("selScenario").value;
-        if (val === "__sandbox") Module._init_sandbox(80, 60);
-        else if (val === "__sandbox_large") Module._init_sandbox(250, 250);
-        else if (val === "__sandbox_xl") Module._init_sandbox(400, 400);
-        else if (val === "__xor_10") Module._init_xor(1, 0);
-        else if (val === "__xor_01") Module._init_xor(0, 1);
-        else if (val === "__xor_11") Module._init_xor(1, 1);
-        else if (val === "__xor_00") Module._init_xor(0, 0);
-        else if (val.startsWith("custom:")) {
-            const saved = getSavedScenariosMap();
-            if (saved[val.slice(7)]) { loadSerializedWorld(saved[val.slice(7)]); return; }
-        }
-        telemetryHistory = [];
-        refreshTeamSelectors();
-        resetCamera();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    });
-
-    document.getElementById("btnSaveLocal").addEventListener("click", () => {
-        const name = document.getElementById("inpSaveName").value.trim();
-        if (!name) return;
-        const saved = getSavedScenariosMap();
-        saved[name] = serializeCurrentWorld();
-        localStorage.setItem(STORAGE_SCENARIOS_KEY, JSON.stringify(saved));
-        document.getElementById("inpSaveName").value = "";
-        refreshScenarioDropdown();
-        document.getElementById("selScenario").value = "custom:" + name;
-    });
-
-    document.getElementById("btnDeleteScenario").addEventListener("click", () => {
-        const val = document.getElementById("selScenario").value;
-        if (!val.startsWith("custom:")) return;
-        const saved = getSavedScenariosMap();
-        delete saved[val.slice(7)];
-        localStorage.setItem(STORAGE_SCENARIOS_KEY, JSON.stringify(saved));
-        refreshScenarioDropdown();
-    });
-
-    document.getElementById("btnExportFile").addEventListener("click", () => {
-        const blob = new Blob([JSON.stringify(serializeCurrentWorld(), null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `escenario_tick_${Module._get_tick()}.caworld.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-    });
-
-    document.getElementById("btnImportFile").addEventListener("click", () => {
-        document.getElementById("fileImportInput").click();
-    });
-
-    document.getElementById("fileImportInput").addEventListener("change", (evt) => {
-        const file = evt.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const parsed = JSON.parse(e.target.result);
-                if (parsed && parsed.width && parsed.height && Array.isArray(parsed.rle)) {
-                    loadSerializedWorld(parsed);
-                }
-            } catch (_) {
-                alert("Formato de archivo .caworld.json no valido.");
-            }
-        };
-        reader.readAsText(file);
-        evt.target.value = "";
-    });
-
-    document.getElementById("selConfigTeam").addEventListener("change", loadTeamConfigToUI);
-
-    document.getElementById("btnAddTeam").addEventListener("click", () => {
-        const newId = Module._create_team();
-        refreshTeamSelectors();
-        document.getElementById("selConfigTeam").value = newId;
-        document.getElementById("selActiveTeamBrush").value = newId;
-        loadTeamConfigToUI();
-        renderTelemetry();
-    });
-
-    document.getElementById("btnDeleteTeam").addEventListener("click", () => {
-        const t = Number(document.getElementById("selConfigTeam").value);
-        if (!t) return;
-        Module._delete_team(t);
-        refreshTeamSelectors();
-        recordTelemetryPoint();
-        renderTimelineTree();
-        renderAll();
-    });
-
-    document.getElementById("btnApplyTeamConfig").addEventListener("click", () => {
-        const t = Number(document.getElementById("selConfigTeam").value);
-        if (!t) return;
-        const rgb = hexToRgb(document.getElementById("inpTeamColor").value);
-        Module._set_team_color(t, rgb.r, rgb.g, rgb.b);
-        Module._set_team_config(
-            t,
-            Number(document.getElementById("cfgDir0").value),
-            Number(document.getElementById("cfgDir1").value),
-            Number(document.getElementById("cfgDir2").value),
-            Number(document.getElementById("cfgDir3").value),
-            Number(document.getElementById("cfgTau").value),
-            Number(document.getElementById("cfgPeriod").value),
-            Number(document.getElementById("cfgMaxArea").value),
-            Number(document.getElementById("cfgFriction").value),
-            document.getElementById("cfgMultiDir").checked ? 1 : 0,
-            Number(document.getElementById("cfgRegen").value),
-            Number(document.getElementById("cfgMaxTroops").value),
-            document.getElementById("cfgOrganic").checked ? 1 : 0,
-            document.getElementById("cfgAutoCity").checked ? 1 : 0,
-            Number(document.getElementById("cfgEqPop").value),
-            Number(document.getElementById("cfgTransitMaxW").value),
-            Number(document.getElementById("cfgTransitK").value),
-            Number(document.getElementById("cfgSupplyRad").value),
-            Number(document.getElementById("cfgSurgeThresh").value),
-            Number(document.getElementById("cfgBattleDur").value),
-            Number(document.getElementById("cfgBattleLeth").value),
-            Number(document.getElementById("cfgDefMult").value)
-        );
-        renderAll();
-        renderTelemetry();
-    });
-
-    document.getElementById("btnRotateBp").addEventListener("click", () => {
-        blueprintRotation = (blueprintRotation + 1) % 4;
-        document.getElementById("lblRotation").textContent = `${blueprintRotation * 90}°`;
-        renderAll();
-    });
-
-    document.getElementById("btnSaveCapturedBp").addEventListener("click", () => {
-        const name = document.getElementById("inpBpName").value.trim();
-        if (!capturedRegion || !name) return;
-        blueprints.push({
-            name,
-            width: capturedRegion.width,
-            height: capturedRegion.height,
-            cells: capturedRegion.cells,
-            builtin: false
-        });
-        saveCustomBlueprints();
-        selectedBlueprintIdx = blueprints.length - 1;
-        document.getElementById("inpBpName").value = "";
-        document.getElementById("lblCaptureStatus").textContent = `Plantilla "${name}" guardada.`;
-        renderBlueprintList();
-        setActiveTool("stamp");
-    });
-
-    document.getElementById("chkGraphOverlay").addEventListener("change", renderAll);
-    document.getElementById("chkCityRadius").addEventListener("change", renderAll);
-    document.getElementById("chkShowGrid").addEventListener("change", renderAll);
-    document.getElementById("chkCampGraphOverlay").addEventListener("change", renderAll);
-
-    document.getElementById("btnApplyWorldRules").addEventListener("click", () => {
-        Module._set_world_rule(2, Number(document.getElementById("ruleWarBlock").value));
-        Module._set_world_rule(3, Number(document.getElementById("ruleAARad").value));
-        Module._set_world_rule(4, Number(document.getElementById("rulePlaneRange").value));
-        Module._set_world_rule(5, Number(document.getElementById("ruleEntrench").value));
-    });
-
-    // Navegacion de modos
-    document.getElementById("btnStartCampaign").addEventListener("click", () => startCampaignLevelUI(1));
-    document.getElementById("btnStartSandbox").addEventListener("click", enterSandboxModeUI);
-    document.getElementById("btnStartSurvival").addEventListener("click", () => startSurvivalUI());
-    document.getElementById("btnRandomSeed").addEventListener("click", () => {
-        const rnd = Math.floor(Math.random() * 899999) + 100000;
-        document.getElementById("inpSurvivalSeed").value = String(rnd);
-    });
-    document.getElementById("btnBackMenu").addEventListener("click", () => {
-        stopSimulation();
-        setAppMode("menu");
-        document.getElementById("mainMenuModal").classList.remove("hidden");
-    });
-    document.getElementById("btnEndBackMenu").addEventListener("click", () => {
-        stopSimulation();
-        setAppMode("menu");
-        document.getElementById("endGameModal").classList.add("hidden");
-        document.getElementById("mainMenuModal").classList.remove("hidden");
-    });
-
-    // Controles de cajones tacticos y paleta
-    document.getElementById("btnToggleUpgrades").addEventListener("click", () => toggleTacticalDrawer("upgrades"));
-    document.getElementById("btnToggleStats").addEventListener("click", () => toggleTacticalDrawer("stats"));
-    document.getElementById("btnCloseUpgrades").addEventListener("click", closeTacticalDrawers);
-    document.getElementById("btnCloseStats").addEventListener("click", closeTacticalDrawers);
-    document.getElementById("btnClearQueue").addEventListener("click", () => {
-        if (Module._cmd_clear_order_queue) Module._cmd_clear_order_queue();
-        document.getElementById("lblCampActionHint").textContent = "Cola de ordenes vaciada.";
-        renderAll();
-    });
-    canvas.addEventListener("contextmenu", (evt) => {
-        if (!isTacticalMode()) return;
-        evt.preventDefault();
-        if (campOriginCell) {
-            campOriginCell = null;
-            document.getElementById("lblCampActionHint").textContent = "Apuntado cancelado.";
-        } else if (Module._cmd_clear_order_queue && Module._get_queued_order_count() > 0) {
-            Module._cmd_clear_order_queue();
-            document.getElementById("lblCampActionHint").textContent = "Cola de ordenes vaciada.";
-        }
-        renderAll();
-    });
-
-    const ffBtn = document.getElementById("btnFastForward");
-    ffBtn.addEventListener("mousedown", () => { campFastForward = true; });
-    ffBtn.addEventListener("mouseleave", () => { campFastForward = false; });
-
-    document.querySelectorAll(".camp-tool").forEach(btn => {
-        btn.addEventListener("click", () => setTacticalAction(btn.dataset.ctool));
-    });
-
-    document.getElementById("selCampSendAmt").addEventListener("change", (e) => {
-        const costs = ["5 sum.", "12 sum.", "25 sum."];
-        const el = document.getElementById("lblCostDirected");
-        if (el) el.textContent = costs[Number(e.target.value)] || "12 sum.";
-    });
-
-    document.getElementById("btnCancelCityFound").addEventListener("click", () => {
-        campCityPaused = false;
-        document.getElementById("cityPauseBanner").classList.remove("visible");
-        renderAll();
-        startSimulation();
-    });
-
-    document.querySelectorAll(".buy-upg-btn").forEach(btn => {
-        btn.addEventListener("click", () => {
-            const s = Number(btn.dataset.stat);
-            if (Module._cmd_buy_upgrade(s) === 1) {
-                refreshTacticalHUD();
-                renderAll();
-            }
-        });
-    });
-
-    document.querySelectorAll(".upg-btn").forEach(btn => {
-        btn.addEventListener("click", () => {
-            Module._apply_campaign_upgrade(Number(btn.dataset.stat));
-            const nextLvl = Module._get_campaign_level() >= 4 ? 1 : Module._get_campaign_level() + 1;
-            startCampaignLevelUI(nextLvl);
-        });
-    });
-
-    document.getElementById("btnRetryLevel").addEventListener("click", () => {
-        startCampaignLevelUI(Module._get_campaign_level());
-    });
-
-    document.getElementById("btnRestartSurvival").addEventListener("click", () => {
-        const s = Number(document.getElementById("inpSurvivalRestartSeed").value);
-        startSurvivalUI(s);
-    });
-
-    window.addEventListener("resize", resizeCanvas);
+function paintSandboxAt(cell) {
+  const r = Number(document.getElementById("sbRadius").value);
+  const t = Number(document.getElementById("sbTerrain").value);
+  const o = Number(document.getElementById("sbOwner").value);
+  Module._sandbox_paint(cell.x, cell.y, r, t, o);
 }
 
-Module.onRuntimeInitialized = () => {
-    setupUIListeners();
-    initBlueprints();
-    refreshScenarioDropdown();
-    Module._init_sandbox(80, 60);
-    refreshTeamSelectors();
-    setAppMode("menu");
-    resizeCanvas();
-    resetCamera();
-    recordTelemetryPoint();
-    renderTimelineTree();
-    renderAll();
+window.addEventListener("keydown", e => {
+  if (screenState !== "playing") return;
+  const mode = Module._get_game_mode();
+  if (e.key === "Shift") speed3x = true;
+  if (e.key === "Tab") { e.preventDefault(); document.getElementById("tabOverlay").classList.remove("hidden"); }
+  if (mode === 3) return;
+
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); paused = !paused; document.getElementById("btnTogglePause").textContent = paused ? "Reanudar" : "Pausar"; }
+  else if (k === "q") { Module._cmd_set_posture(0); }
+  else if (k === "w") { Module._cmd_set_posture(1); if (mode === 5 && tutorialStep === 1) { tutorialStep = 2; updateTutorialProgress(); } }
+  else if (k === "e") { Module._cmd_set_posture(2); if (mode === 5 && tutorialStep === 1) { tutorialStep = 2; updateTutorialProgress(); } }
+  else if (k >= "1" && k <= "4") {
+    if (Module._cmd_buy_upgrade(Number(k) - 1) && mode === 5 && tutorialStep === 2) { tutorialStep = 3; updateTutorialProgress(); }
+  }
+  else if (k === "r") toggleIntervention(1);
+  else if (k === "f") toggleIntervention(2);
+  else if (k === "x") toggleIntervention(3);
+  else if (e.key === "Escape") {
+    if (activeIntervention > 0) toggleIntervention(0);
+    else if (Module._get_queue_count() > 0) Module._cmd_clear_queue();
+    else openPauseMenu();
+  }
+});
+
+window.addEventListener("keyup", e => {
+  if (e.key === "Shift") speed3x = false;
+  if (e.key === "Tab") document.getElementById("tabOverlay").classList.add("hidden");
+});
+
+function toggleIntervention(act) {
+  activeIntervention = (activeIntervention === act) ? 0 : act;
+  document.querySelectorAll(".btn-action").forEach(b => b.classList.toggle("active", Number(b.dataset.act) === activeIntervention));
+}
+
+function openPauseMenu() {
+  paused = true;
+  document.getElementById("btnSaveAndExit").classList.toggle("hidden", Module._get_game_mode() !== 2);
+  showScreen("pauseModal");
+}
+
+// --- Enlaces de Botones de Interfaz ---
+document.getElementById("btnOpenCampaign").onclick = () => { refreshCampaignUI(); showScreen("campaignScreen"); };
+document.getElementById("btnOpenSurvival").onclick = () => { refreshSurvivalScreen(); showScreen("survivalScreen"); };
+document.getElementById("btnOpenSandbox").onclick = () => { Module._init_sandbox(64, 48); fitCamera(); showScreen(null); };
+document.getElementById("btnOpenGuide").onclick = () => { prevScreenForGuide = "mainMenu"; showScreen("guideScreen"); };
+document.getElementById("btnStartTutorial").onclick = () => {
+  tutorialStep = 0; Module._init_tutorial(); paused = false;
+  document.getElementById("hudModeLabel").textContent = "Tutorial Interactivo";
+  document.getElementById("btnReturnSandbox").classList.add("hidden");
+  fitCamera(); updateTutorialProgress(); showScreen(null);
+};
+document.getElementById("btnTutorialSkip").onclick = () => { Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); };
+
+document.querySelectorAll("[data-back]").forEach(b => b.onclick = () => showScreen(b.dataset.back));
+document.getElementById("btnCloseGuide").onclick = () => showScreen(prevScreenForGuide);
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+  document.querySelectorAll(".tab-content").forEach(x => x.classList.remove("active"));
+  t.classList.add("active");
+  document.getElementById(t.dataset.tab).classList.add("active");
+});
+
+document.getElementById("btnRandomSeed").onclick = () => { document.getElementById("inpSeed").value = Math.floor(100000 + Math.random() * 899999); };
+document.getElementById("btnNewSurvival").onclick = () => {
+  const seed = Math.max(1, parseInt(document.getElementById("inpSeed").value, 10) || 482910);
+  survivalRun = { seed, level: 1, vetFP: 0, bonusCapFP: 0, bonusDefLv: 0, routeVariant: 0, challengeMode: 0, decrees: [-1, -1, -1] };
+  persistSurvival(false);
+  launchSurvivalIsland();
+};
+document.getElementById("btnContinueSurvival").onclick = () => {
+  survivalRun = loadSavedSurvival();
+  if (!survivalRun) return;
+  launchSurvivalIsland();
+  if (survivalRun.midGame && survivalRun.midGame.length > 4) {
+    const arr = Int32Array.from(survivalRun.midGame);
+    const ptr = Module._get_rle_ptr();
+    new Int32Array(Module.HEAP32.buffer, ptr, arr.length).set(arr);
+    Module._import_rle(ptr, arr.length);
+  }
+};
+document.getElementById("btnEventSaveExit").onclick = () => { persistSurvival(false); Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); };
+
+document.getElementById("btnPause").onclick = openPauseMenu;
+document.getElementById("btnTogglePause").onclick = () => { paused = !paused; document.getElementById("btnTogglePause").textContent = paused ? "Reanudar" : "Pausar"; };
+document.getElementById("btnSpeed").onclick = () => { speed3x = !speed3x; document.getElementById("btnSpeed").textContent = speed3x ? "3x Activo" : "1x (Shift: 3x)"; };
+document.getElementById("btnResume").onclick = () => { paused = false; showScreen(null); };
+document.getElementById("btnRestartLevel").onclick = () => {
+  const mode = Module._get_game_mode();
+  if (mode === 1) startCampaign(Number(document.getElementById("hudModeLabel").textContent.match(/\d+/)?.[0] || 1));
+  else if (mode === 2) launchSurvivalIsland();
+  else if (mode === 5) { tutorialStep = 0; Module._init_tutorial(); updateTutorialProgress(); paused = false; showScreen(null); }
+  else { Module._sandbox_play_map(); paused = false; showScreen(null); }
+};
+document.getElementById("btnPauseGuide").onclick = () => { prevScreenForGuide = "pauseModal"; showScreen("guideScreen"); };
+document.getElementById("btnSaveAndExit").onclick = () => { persistSurvival(true); Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); };
+document.getElementById("btnQuitToMenu").onclick = () => { Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); };
+
+document.querySelectorAll(".btn-posture").forEach(b => b.onclick = () => Module._cmd_set_posture(Number(b.dataset.pos)));
+document.querySelectorAll(".btn-action").forEach(b => b.onclick = () => toggleIntervention(Number(b.dataset.act)));
+document.querySelectorAll(".btn-upg").forEach(b => b.onclick = () => {
+  if (Module._cmd_buy_upgrade(Number(b.dataset.upg)) && Module._get_game_mode() === 5 && tutorialStep === 2) {
+    tutorialStep = 3; updateTutorialProgress();
+  }
+});
+
+// Sandbox
+document.getElementById("btnSbMenu").onclick = () => { Module._init_idle_demo(); fitCamera(); showScreen("mainMenu"); };
+document.getElementById("btnSbPlay").onclick = () => {
+  Module._sandbox_play_map(); paused = false;
+  document.getElementById("hudModeLabel").textContent = "Sandbox · Partida";
+  document.getElementById("btnReturnSandbox").classList.remove("hidden");
+  showScreen(null);
+};
+document.getElementById("btnReturnSandbox").onclick = () => { Module._sandbox_return_editor(); showScreen(null); };
+document.getElementById("btnSbUndo").onclick = () => { Module._sandbox_undo(); };
+document.getElementById("btnSbRedo").onclick = () => { Module._sandbox_redo(); };
+document.getElementById("sbRadius").oninput = e => { document.getElementById("sbRadiusVal").textContent = e.target.value; };
+document.getElementById("btnSbExport").onclick = () => {
+  const len = Module._export_rle();
+  const arr = Array.from(new Int32Array(Module.HEAP32.buffer, Module._get_rle_ptr(), len));
+  const blob = new Blob([JSON.stringify({ rle: arr })], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "mapa.caworld.json"; a.click();
+};
+document.getElementById("btnSbImport").onclick = () => {
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json";
+  inp.onchange = async () => {
+    const data = JSON.parse(await inp.files[0].text());
+    if (data.rle) {
+      const arr = Int32Array.from(data.rle);
+      const ptr = Module._get_rle_ptr();
+      new Int32Array(Module.HEAP32.buffer, ptr, arr.length).set(arr);
+      Module._import_rle(ptr, arr.length);
+    }
+  };
+  inp.click();
 };
