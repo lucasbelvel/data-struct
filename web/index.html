@@ -417,6 +417,70 @@
             overflow: hidden;
         }
         .tactical-drawer.hidden { display: none; }
+        .upgrade-sidepanel {
+            position: absolute;
+            right: 0;
+            top: 12px;
+            width: 318px;
+            max-height: calc(100% - 175px);
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-strong);
+            border-right: none;
+            border-radius: 7px 0 0 7px;
+            box-shadow: -8px 10px 28px rgba(0, 0, 0, 0.55);
+            display: flex;
+            flex-direction: column;
+            z-index: 31;
+            transform: translateX(0);
+            transition: transform 0.22s ease;
+        }
+        .upgrade-sidepanel.collapsed {
+            transform: translateX(100%);
+        }
+        .upgrade-handle {
+            position: absolute;
+            left: -34px;
+            top: 18px;
+            width: 34px;
+            padding: 12px 4px;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-strong);
+            border-right: none;
+            border-radius: 6px 0 0 6px;
+            color: var(--text-main);
+            writing-mode: vertical-rl;
+            transform: rotate(180deg);
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .upgrade-handle.has-ready {
+            border-color: var(--ok);
+            color: #bbf7d0;
+            background: rgba(16, 185, 129, 0.22);
+        }
+        .research-card {
+            background: rgba(250, 204, 21, 0.08);
+            border: 1px solid rgba(250, 204, 21, 0.4);
+            border-radius: 5px;
+            padding: 0.55rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+        }
+        .research-card.unlocked {
+            background: rgba(16, 185, 129, 0.1);
+            border-color: rgba(16, 185, 129, 0.45);
+        }
+        .buy-upg-btn.affordable, .surplus-op-btn.affordable, #btnResearchTank.affordable {
+            border-color: var(--ok);
+            background: rgba(16, 185, 129, 0.16);
+            color: #ecfdf5;
+        }
         .drawer-header {
             display: flex;
             justify-content: space-between;
@@ -526,6 +590,103 @@
             border-radius: 4px;
         }
 
+        .pause-banner {
+            position: absolute;
+            top: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.94);
+            border: 1px solid #f59e0b;
+            color: #fef08a;
+            padding: 0.44rem 0.9rem;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            z-index: 32;
+            pointer-events: none;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+        }
+        .pause-banner.hidden { display: none; }
+        .action-feed {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            z-index: 24;
+            pointer-events: none;
+            max-width: 240px;
+        }
+        .feed-item {
+            background: rgba(11, 17, 32, 0.88);
+            border: 1px solid var(--border-color);
+            border-left: 3px solid var(--accent);
+            border-radius: 4px;
+            padding: 0.26rem 0.55rem;
+            font-size: 0.72rem;
+            color: var(--text-main);
+        }
+        .pal-sep {
+            width: 1px;
+            background: var(--border-strong);
+            margin: 3px 3px;
+        }
+        .posture-btn {
+            min-width: 82px;
+            border-color: #475569;
+        }
+        .posture-btn.active-posture {
+            background: #1e3a5f;
+            border-color: #38bdf8;
+            outline: 1px solid #38bdf8;
+        }
+        .posture-btn[data-posture="0"].active-posture {
+            background: #334155;
+            border-color: #cbd5e1;
+            outline: 1px solid #cbd5e1;
+        }
+        .dc-overlay {
+            position: fixed; inset: 0;
+            background: rgba(10, 15, 24, 0.72);
+            backdrop-filter: blur(5px);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 200;
+        }
+        .dc-overlay.hidden { display: none !important; }
+        .dc-panel {
+            width: 92%; max-width: 820px; max-height: 90vh; overflow-y: auto;
+            background: rgba(15, 23, 38, 0.96);
+            border: 1px solid var(--border-strong);
+            border-radius: 10px; padding: 26px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+        }
+        .dc-title { margin: 0 0 6px; font-size: 1.65rem; letter-spacing: 0.1em; font-weight: 700; color: #f8fafc; }
+        .dc-sub { margin: 0 0 20px; font-size: 0.86rem; color: var(--text-muted); }
+        .dc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+        .dc-card {
+            text-align: left; background: rgba(22, 33, 52, 0.92);
+            border: 1px solid var(--border-strong); border-radius: 8px;
+            padding: 15px; color: var(--text-main); cursor: pointer;
+            display: flex; flex-direction: column; gap: 6px;
+        }
+        .dc-card:hover { border-color: var(--accent); background: rgba(28, 44, 68, 0.96); }
+        .dc-card-title { font-size: 1rem; font-weight: 600; color: #f8fafc; }
+        .dc-card-desc { font-size: 0.78rem; color: var(--text-muted); line-height: 1.45; }
+        .dc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .dc-head h2 { margin: 0; font-size: 1.2rem; }
+        .dc-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border-strong); margin-bottom: 12px; }
+        .dc-tab { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); padding: 7px 10px; cursor: pointer; font-size: 0.8rem; }
+        .dc-tab.active { color: #f8fafc; border-bottom-color: var(--accent); }
+        .dc-tab-body { display: none; font-size: 0.82rem; line-height: 1.55; color: #cbd5e1; }
+        .dc-tab-body.active { display: block; }
+        .dc-lv-card {
+            background: rgba(20, 30, 48, 0.9); border: 1px solid var(--border-strong);
+            border-radius: 8px; padding: 13px; display: flex; flex-direction: column; gap: 8px;
+        }
+        .dc-lv-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .dc-badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 4px; background: #1e293b; border: 1px solid var(--border-strong); color: #cbd5e1; }
+        .sb-bridge-box { border-top: 1px solid var(--border-strong); padding-top: 0.65rem; margin-top: 0.65rem; display: flex; flex-direction: column; gap: 0.45rem; }
         .city-banner {
             position: absolute;
             top: 12px;
@@ -595,44 +756,90 @@
 </head>
 <body data-mode="menu">
     <!-- Menu Principal -->
-    <div id="mainMenuModal" class="overlay-modal">
-        <div class="modal-card menu-wide">
-            <h2>Automata Celular Territorial</h2>
-            <p>Seleccione el modo de operacion. Cada entorno dispone de una interfaz y paleta de acciones adaptadas a su proposito.</p>
-            <div class="menu-grid">
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Campana</h3>
-                        <p>Comande su nacion a traves de escenarios progresivos. Gestione suministros, cadenas urbanas, ofensivas direccionales y mejoras doctrinales para capturar las ciudades rivales.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <button id="btnStartCampaign" class="primary" style="width:100%; padding:0.6rem; font-weight:600;">Iniciar Campana (Nivel 1)</button>
-                    </div>
-                </div>
+    <div id="mainMenuModal" class="dc-overlay">
+        <div class="dc-panel">
+            <h1 class="dc-title">DOMINIO CELULAR</h1>
+            <p class="dc-sub">Estrategia territorial determinista sobre automata celular en punto fijo (32 bytes/celda)</p>
+            <div class="dc-grid">
+                <button class="dc-card" id="btnMenuOpenCampaign">
+                    <span class="dc-card-title">Campana</span>
+                    <span class="dc-card-desc">Cuatro escenarios tacticos progresivos con ventaja estructural (+10%) y opcion de saltar niveles.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenSurvival">
+                    <span class="dc-card-title">Survival</span>
+                    <span class="dc-card-desc">Islas generadas deterministamente por semilla con oleadas crecientes y progresion permanente.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenSandbox">
+                    <span class="dc-card-title">Editor Sandbox</span>
+                    <span class="dc-card-desc">Laboratorio completo: compuertas logicas, historial ramificado, carga de niveles/semillas y prueba directa.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenGuide">
+                    <span class="dc-card-title">Guia de Referencia</span>
+                    <span class="dc-card-desc">Manual conciso de posturas, triangulo de unidades urbanas, economia asimetrica y terrenos.</span>
+                </button>
+            </div>
+            <div style="display:none;"><button id="btnStartCampaign"></button></div>
+        </div>
+    </div>
 
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Survival</h3>
-                        <p>Defienda una isla generada de forma determinista por semilla contra oleadas costeras crecientes, gestionando una economia cerrada y perimetros defensivos.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <div class="row" style="margin:0;">
-                            <input type="number" id="inpSurvivalSeed" value="2026" min="1" max="999999" placeholder="Semilla numerica">
-                            <button id="btnRandomSeed" title="Generar semilla aleatoria">Azar</button>
-                        </div>
-                        <button id="btnStartSurvival" class="primary" style="width:100%; padding:0.6rem; font-weight:600;">Iniciar Survival</button>
-                    </div>
-                </div>
+    <div id="campaignSelectModal" class="dc-overlay hidden">
+        <div class="dc-panel">
+            <div class="dc-head">
+                <h2>Modo Campana</h2>
+                <button id="btnCloseCampaignModal">Volver</button>
+            </div>
+            <p class="dc-sub" style="margin-bottom:14px;">Seleccione un nivel disponible o salte al siguiente si desea probar un escenario mas avanzado.</p>
+            <div id="dcCampaignGrid" class="dc-grid"></div>
+        </div>
+    </div>
 
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Sandbox</h3>
-                        <p>Entorno de laboratorio completo con editor territorial, arbol N-ario de historial, configuracion de doctrinas en punto fijo y catalogo de compuertas logicas.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <button id="btnStartSandbox" style="width:100%; padding:0.6rem; font-weight:600;">Abrir Editor Sandbox</button>
-                    </div>
-                </div>
+    <div id="survivalLobbyModal" class="dc-overlay hidden">
+        <div class="dc-panel" style="max-width:540px;">
+            <div class="dc-head">
+                <h2>Modo Survival por Semilla</h2>
+                <button id="btnCloseSurvivalModal">Volver</button>
+            </div>
+            <p class="dc-sub" style="margin-bottom:14px;">La semilla determina de forma estrictamente determinista la geografia insular y las oleadas rivales.</p>
+            <div style="display:flex; gap:8px; margin-bottom:14px;">
+                <input id="inpSurvivalSeed" type="number" value="2026" min="1" max="2147483647" style="flex:1;" />
+                <button id="btnRandomSeed">Azar</button>
+            </div>
+            <button id="btnStartSurvival" class="primary" style="width:100%; padding:0.6rem;">Iniciar Survival</button>
+        </div>
+    </div>
+
+    <div id="guideModal" class="dc-overlay hidden">
+        <div class="dc-panel">
+            <div class="dc-head">
+                <h2>Guia de Referencia</h2>
+                <button id="btnCloseGuideModal">Cerrar</button>
+            </div>
+            <div class="dc-tabs">
+                <button class="dc-tab active" data-gtab="gtPosture">Posturas y Control</button>
+                <button class="dc-tab" data-gtab="gtUnits">Unidades y Contrajuego</button>
+                <button class="dc-tab" data-gtab="gtEcon">Asimetria y Suministros</button>
+                <button class="dc-tab" data-gtab="gtTerrain">Terrenos</button>
+            </div>
+            <div id="gtPosture" class="dc-tab-body active">
+                <p><strong>Pausa Tactica (Espacio):</strong> Cada mapa inicia en pausa para planificar. Un toque breve pausa o reanuda; mantener Espacio y arrastrar desplaza la camara.</p>
+                <p><strong>Consolidar (Q):</strong> Detiene la expansion automatica, acelera el atrincheramiento al doble y suma +25% de recuperacion para acumular excedente.</p>
+                <p><strong>Expandir (W):</strong> Habilita el crecimiento organico controlado sobre terreno neutral.</p>
+                <p><strong>Envio (1) e Invasion Bresenham (2):</strong> Se encolan automaticamente si faltan requisitos, o se ejecutan al instante pagando doble suministro si estan en recarga.</p>
+            </div>
+            <div id="gtUnits" class="dc-tab-body">
+                <p><strong>Tanque de Ruptura (Ultimate):</strong> Se investiga en el panel derecho (180 sum. y 10 Exp). Atraviesa territorio rival dejando un rastro continuo aliado.</p>
+                <p><strong>Artilleria de Asedio (Counter del Tanque):</strong> Emplazada a distancia (alcance 10, 36 salvas), bombardea un rombo de radio 4, detiene la regeneracion enemiga y destruye cualquier Tanque enemigo que pase por su zona de fuego.</p>
+                <p><strong>Avion de Infiltracion (Counter de Artilleria):</strong> Vuela hasta 50 celdas para abrir una bolsa 3x3 y destruir cualquier Artilleria enemiga en radio 3 alrededor del impacto.</p>
+            </div>
+            <div id="gtEcon" class="dc-tab-body">
+                <p><strong>Curva asimetrica:</strong> Las naciones compactas poseen mayor potencia ofensiva por celda y ganan Experiencia permanente al capturar celdas, retaguardias vulnerables o ciudades.</p>
+                <p><strong>Escala territorial:</strong> Controlar mas territorio incrementa la capacidad de tropas por celda, fortalece los envios dirigidos, acelera los enfriamientos (45 y 110 celdas) y financia operaciones de excedente en el panel derecho.</p>
+            </div>
+            <div id="gtTerrain" class="dc-tab-body">
+                <p><strong>Tierra Fertil (R):</strong> Duplica recuperacion y aporta alta renta de suministros.</p>
+                <p><strong>Bastion (F):</strong> Duplica defensa, proyecta aura +35% a vecinos y frena el avance enemigo.</p>
+                <p><strong>Pantano (S) y Selva (J):</strong> Encarecen la expansion y ralentizan unidades pesadas.</p>
+                <p><strong>Camino (T):</strong> Trazable en linea recta (tecla 4) sobre terreno no habitable (N) por 10 suministros por celda.</p>
             </div>
         </div>
     </div>
@@ -683,6 +890,8 @@
             <button id="btnToggleUpgrades" class="only-tactical">Mejoras</button>
             <button id="btnToggleStats" class="only-tactical">Estado</button>
             <button id="btnClearQueue" class="only-tactical queue-btn" title="Clic derecho o Esc para limpiar la cola">Cola: <strong id="lblQueueCount">0</strong>/3 (Limpiar)</button>
+            <button id="btnSaveMatchMap" class="only-tactical" title="Guarda el mapa y estado actual en formato JSON para abrirlo en Sandbox">Guardar Mapa</button>
+            <button id="btnBackToSandbox" class="only-tactical hidden" style="border-color:#38bdf8; color:#bae6fd;">Volver al Editor</button>
 
             <!-- Controles de laboratorio (Sandbox) -->
             <button id="btnPlay" class="only-sandbox primary">Iniciar</button>
@@ -1055,22 +1264,37 @@
                     <button class="tool-btn" data-tool="inspect">Inspeccion</button>
                 </div>
 
+                <!-- Banner de Pausa Tactica y Registro de Acciones -->
+                <div id="pauseBanner" class="pause-banner only-tactical hidden">
+                    PAUSA TACTICA — Observa el mapa, elige postura (Q: Consolidar / W: Expandir) y pulsa Espacio para iniciar
+                </div>
+                <div id="actionFeed" class="action-feed only-tactical"></div>
+
                 <!-- Banner de Fundacion Urbana en Pausa -->
                 <div id="cityPauseBanner" class="city-banner">
                     <span>Simulacion pausada: seleccione una celda candidata resaltada en verde para fundar una Ciudad (60 suministros).</span>
                     <button id="btnCancelCityFound">Cancelar</button>
                 </div>
 
-                <!-- Cajon Flotante: Mejoras en Tiempo Real (Campana y Survival) -->
-                <div id="drawerUpgrades" class="tactical-drawer only-tactical hidden">
+                <!-- Panel Lateral Desplegable: Investigacion y Mejoras (Campana y Survival) -->
+                <div id="drawerUpgrades" class="upgrade-sidepanel only-tactical collapsed">
+                    <button id="btnUpgradeHandle" class="upgrade-handle" title="Desplegar o contraer panel de mejoras">MEJORAS</button>
                     <div class="drawer-header">
-                        <span>Mejoras Doctrinales</span>
-                        <button id="btnCloseUpgrades" style="padding:0.15rem 0.45rem;">Cerrar</button>
+                        <span>Investigacion y Mejoras</span>
+                        <button id="btnCloseUpgrades" style="padding:0.15rem 0.45rem;">Ocultar</button>
                     </div>
                     <div class="drawer-body">
-                        <p style="font-size:0.74rem; color:var(--text-muted); margin:0; line-height:1.4;">
-                            Invierta sus suministros acumulados para mejorar permanentemente su nacion hasta el Nivel 5.
-                        </p>
+                        <div id="tankResearchCard" class="research-card">
+                            <div class="group-title" style="margin:0; color:#fde047;">Investigacion Militar (Ultimate)</div>
+                            <p style="font-size:0.72rem; color:var(--text-muted); margin:0; line-height:1.4;">
+                                Desbloquea el Tanque de Ruptura en ciudades (130 sum., enfriamiento de 110t).
+                            </p>
+                            <button id="btnResearchTank" style="text-align:left; font-weight:600;"></button>
+                        </div>
+                        <div class="group-title" style="margin:0.15rem 0 0 0;">Operaciones de Excedente</div>
+                        <button id="btnMilitaryDrills" class="surplus-op-btn" style="text-align:left;">Maniobras de Estado Mayor (+4.0 Exp) — 220 sum.</button>
+                        <button id="btnReinforceBorders" class="surplus-op-btn" style="text-align:left;">Movilizacion Fronteriza (+3 tropas/frente) — 260 sum.</button>
+                        <div class="group-title" style="margin:0.15rem 0 0 0;">Mejoras Doctrinales (Nivel 1–5)</div>
                         <button class="buy-upg-btn" data-stat="0" style="text-align:left;"></button>
                         <button class="buy-upg-btn" data-stat="1" style="text-align:left;"></button>
                         <button class="buy-upg-btn" data-stat="2" style="text-align:left;"></button>
@@ -1134,17 +1358,26 @@
                         <div id="ctxProduce" class="tactical-context-group">
                             <label for="selCampUnitType">Unidad urbana (Ciudad -> Objetivo):</label>
                             <select id="selCampUnitType">
-                                <option value="1">Tanque de Ruptura — 65 sum. (24t)</option>
-                                <option value="2">Avion de Transporte — 55 sum. (22t)</option>
-                                <option value="3">Enviar Bomba — 90 sum. (34t)</option>
-                                <option value="4">Bomba Mejorada — 140 sum. (50t)</option>
-                                <option value="5">Artilleria de Asedio — 75 sum. (28t)</option>
-                                <option value="6">Convoy Ingenieros — 40 sum. (18t)</option>
+                                <option value="1" id="optUnitTank">Tanque de Ruptura [Requiere Investigacion]</option>
+                                <option value="5">Artilleria de Asedio (36 salvas, r=4, alc. 10) — 75 sum. (28t)</option>
+                                <option value="2">Avion de Infiltracion (Destruye Artilleria + 3x3) — 55 sum. (22t)</option>
                             </select>
+                            <button class="camp-tool" data-ctool="cancelProd" style="white-space:nowrap;">Cancelar prod.</button>
                         </div>
                     </div>
 
                     <div class="tactical-palette">
+                        <button class="pal-btn posture-btn active-posture" data-posture="0" title="Detiene expansion automatica y acelera atrincheramiento y recuperacion">
+                            <span class="pal-key">Q</span>
+                            <span class="pal-name">Consolidar</span>
+                            <span class="pal-meta" style="color:#cbd5e1;">Quieto +25%</span>
+                        </button>
+                        <button class="pal-btn posture-btn" data-posture="1" title="Habilita crecimiento organico controlado hacia terreno neutral">
+                            <span class="pal-key">W</span>
+                            <span class="pal-name">Expandir</span>
+                            <span class="pal-meta" style="color:#7dd3fc;">Crecimiento</span>
+                        </button>
+                        <div class="pal-sep"></div>
                         <button class="pal-btn camp-tool active-tool" data-ctool="directed" data-cd="0">
                             <span class="pal-key">1</span>
                             <span class="pal-name">Enviar</span>
@@ -1160,43 +1393,19 @@
                         <button class="pal-btn camp-tool" data-ctool="produce">
                             <span class="pal-key">3</span>
                             <span class="pal-name">Producir</span>
-                            <span class="pal-meta">Urbana</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="city" data-cd="4">
-                            <span class="pal-key">4</span>
-                            <span class="pal-name">Ciudad</span>
-                            <span class="pal-meta">60 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="fortify" data-cd="2">
-                            <span class="pal-key">5</span>
-                            <span class="pal-name">Fortificar</span>
-                            <span class="pal-meta">30 sum.</span>
+                            <span class="pal-meta">3 unidades</span>
                             <span class="pal-cd"></span>
                         </button>
                         <button class="pal-btn camp-tool" data-ctool="road" data-cd="3">
-                            <span class="pal-key">6</span>
+                            <span class="pal-key">4</span>
                             <span class="pal-name">Camino T</span>
-                            <span class="pal-meta">15 sum.</span>
+                            <span class="pal-meta">10/celda</span>
                             <span class="pal-cd"></span>
                         </button>
-                        <button class="pal-btn camp-tool" data-ctool="aa">
-                            <span class="pal-key">7</span>
-                            <span class="pal-name">Antiaereo</span>
-                            <span class="pal-meta">45 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="scorch" data-cd="5">
-                            <span class="pal-key">8</span>
-                            <span class="pal-name">Arrasar</span>
-                            <span class="pal-meta">20 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="cancelProd">
-                            <span class="pal-key">9</span>
-                            <span class="pal-name">Cancelar</span>
-                            <span class="pal-meta">Prod.</span>
+                        <button class="pal-btn camp-tool" data-ctool="city" data-cd="4">
+                            <span class="pal-key">5</span>
+                            <span class="pal-name">Ciudad</span>
+                            <span class="pal-meta">60 sum.</span>
                             <span class="pal-cd"></span>
                         </button>
                     </div>
@@ -1227,7 +1436,9 @@
         </section>
     </main>
 
-    <script src="engine.js"></script>
-    <script src="app.js"></script>
+    <script src="engine.js?v=4"></script>
+    <script src="app.js?v=4"></script>
+
+    <div id="legacyIdShims" style="display:none;"><button id="btnStartSandbox" style="display:none;"></button></div>
 </body>
 </html>

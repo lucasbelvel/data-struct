@@ -19,6 +19,19 @@ EMSCRIPTEN_KEEPALIVE void apply_campaign_upgrade(int statIdx) { g_world.applyCam
 EMSCRIPTEN_KEEPALIVE int get_upgrade_level(int statIdx) { return g_world.getUpgradeLevel(statIdx); }
 EMSCRIPTEN_KEEPALIVE int get_upgrade_cost(int statIdx) { return g_world.getUpgradeCost(statIdx); }
 EMSCRIPTEN_KEEPALIVE int cmd_buy_upgrade(int statIdx) { return g_world.cmdBuyUpgrade(statIdx) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_tank_research_cost() { return g_world.getTankResearchCost(); }
+EMSCRIPTEN_KEEPALIVE int get_tank_research_xp_req() { return g_world.getTankResearchXpReq(); }
+EMSCRIPTEN_KEEPALIVE int is_tank_researched(int teamId) { return g_world.isTankResearched(teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_tank_cooldown(int teamId) { return g_world.getTankCooldown(teamId); }
+EMSCRIPTEN_KEEPALIVE int cmd_research_tank(int teamId) { return g_world.cmdResearchTank(teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_military_drills_cost() { return g_world.getMilitaryDrillsCost(); }
+EMSCRIPTEN_KEEPALIVE int cmd_military_drills(int teamId) { return g_world.cmdMilitaryDrills(teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_reinforce_borders_cost() { return g_world.getReinforceBordersCost(); }
+EMSCRIPTEN_KEEPALIVE int cmd_reinforce_borders(int teamId) { return g_world.cmdReinforceBorders(teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE void ensure_team_exists(int teamId) { g_world.ensureTeamExists(teamId); }
+EMSCRIPTEN_KEEPALIVE void init_idle_demo() { g_world.loadIdleDemo(); }
+EMSCRIPTEN_KEEPALIVE void sandbox_load_campaign(int level) { g_world.sandboxLoadCampaign(level); }
+EMSCRIPTEN_KEEPALIVE void sandbox_load_survival(uint32_t seed) { g_world.sandboxLoadSurvival(seed); }
 
 EMSCRIPTEN_KEEPALIVE float get_team_treasury(int teamId) { return g_world.getTeamTreasury(teamId); }
 EMSCRIPTEN_KEEPALIVE float get_team_income(int teamId) { return g_world.getTeamIncome(teamId); }
@@ -26,12 +39,18 @@ EMSCRIPTEN_KEEPALIVE int get_team_productive_cities(int teamId) { return g_world
 
 EMSCRIPTEN_KEEPALIVE int cmd_dispatch_directed(int ox, int oy, int tx, int ty, int level) { return g_world.cmdDispatchDirected(ox, oy, tx, ty, level, true); }
 EMSCRIPTEN_KEEPALIVE int cmd_build_road(int x, int y, int teamId) { return g_world.cmdBuildRoad(x, y, teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_road_line_cost(int x0, int y0, int x1, int y1) { return g_world.getRoadLineCost(x0, y0, x1, y1); }
+EMSCRIPTEN_KEEPALIVE int cmd_build_road_line(int x0, int y0, int x1, int y1, int teamId) { return g_world.cmdBuildRoadLine(x0, y0, x1, y1, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_fortify_cell(int x, int y, int teamId) { return g_world.cmdFortifyCell(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_build_aa(int x, int y, int teamId) { return g_world.cmdBuildAA(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_scorched_earth(int x, int y, int teamId) { return g_world.cmdScorchedEarth(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_start_invasion(int x, int y, int dir) { return g_world.cmdStartInvasion(x, y, dir) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_start_invasion_to(int ox, int oy, int tx, int ty) { return g_world.cmdStartInvasionTo(ox, oy, tx, ty, true); }
 EMSCRIPTEN_KEEPALIVE void cmd_clear_order_queue() { g_world.cmdClearOrderQueue(); }
+EMSCRIPTEN_KEEPALIVE void set_team_posture(int teamId, int posture) { g_world.setTeamPosture(teamId, posture); }
+EMSCRIPTEN_KEEPALIVE int get_team_posture(int teamId) { return g_world.getTeamPosture(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_action_event_count() { return g_world.getActionEventCount(); }
+EMSCRIPTEN_KEEPALIVE int32_t* get_action_event_ptr() { return g_world.getActionEventPtr(); }
 EMSCRIPTEN_KEEPALIVE int32_t* get_queued_orders_ptr() { return g_world.getQueuedOrdersPtr(); }
 EMSCRIPTEN_KEEPALIVE int get_queued_order_count() { return g_world.getQueuedOrderCount(); }
 EMSCRIPTEN_KEEPALIVE int get_invasion_cost(int x, int y) { return g_world.getInvasionCost(x, y); }
