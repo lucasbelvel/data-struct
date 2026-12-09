@@ -24,15 +24,28 @@ EMSCRIPTEN_KEEPALIVE float get_team_treasury(int teamId) { return g_world.getTea
 EMSCRIPTEN_KEEPALIVE float get_team_income(int teamId) { return g_world.getTeamIncome(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_productive_cities(int teamId) { return g_world.getTeamProductiveCities(teamId); }
 
-EMSCRIPTEN_KEEPALIVE int cmd_dispatch_directed(int ox, int oy, int tx, int ty, int level) { return g_world.cmdDispatchDirected(ox, oy, tx, ty, level) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int cmd_dispatch_directed(int ox, int oy, int tx, int ty, int level) { return g_world.cmdDispatchDirected(ox, oy, tx, ty, level, true); }
 EMSCRIPTEN_KEEPALIVE int cmd_build_road(int x, int y, int teamId) { return g_world.cmdBuildRoad(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_fortify_cell(int x, int y, int teamId) { return g_world.cmdFortifyCell(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_build_aa(int x, int y, int teamId) { return g_world.cmdBuildAA(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_scorched_earth(int x, int y, int teamId) { return g_world.cmdScorchedEarth(x, y, teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int cmd_start_invasion(int x, int y, int dir) { return g_world.cmdStartInvasion(x, y, dir) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int cmd_start_invasion_to(int ox, int oy, int tx, int ty) { return g_world.cmdStartInvasionTo(ox, oy, tx, ty, true); }
+EMSCRIPTEN_KEEPALIVE void cmd_clear_order_queue() { g_world.cmdClearOrderQueue(); }
+EMSCRIPTEN_KEEPALIVE int32_t* get_queued_orders_ptr() { return g_world.getQueuedOrdersPtr(); }
+EMSCRIPTEN_KEEPALIVE int get_queued_order_count() { return g_world.getQueuedOrderCount(); }
+EMSCRIPTEN_KEEPALIVE int get_invasion_cost(int x, int y) { return g_world.getInvasionCost(x, y); }
+EMSCRIPTEN_KEEPALIVE int get_dispatch_surplus_pct(int x, int y, int level) { return g_world.getDispatchSurplusPct(x, y, level); }
+EMSCRIPTEN_KEEPALIVE float get_team_experience(int teamId) { return g_world.getTeamExperience(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_xp_bonus_pct(int teamId) { return g_world.getTeamXpBonusPct(teamId); }
+EMSCRIPTEN_KEEPALIVE float get_cell_attack_mult(int x, int y) { return g_world.getCellAttackMult(x, y); }
 EMSCRIPTEN_KEEPALIVE int get_team_invasion_ticks(int teamId) { return g_world.getTeamInvasionTicks(teamId); }
-EMSCRIPTEN_KEEPALIVE float get_team_treasury_cap(int teamId) { return g_world.getTeamTreasuryCap(teamId); }
-EMSCRIPTEN_KEEPALIVE void init_survival_map(uint32_t seed) { g_world.loadSurvivalMap(seed); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_dir(int teamId) { return g_world.getTeamInvasionDir(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_nation(int teamId) { return g_world.getTeamInvasionNation(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_anchor_x(int teamId) { return g_world.getTeamInvasionAnchorX(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_anchor_y(int teamId) { return g_world.getTeamInvasionAnchorY(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_target_x(int teamId) { return g_world.getTeamInvasionTargetX(teamId); }
+EMSCRIPTEN_KEEPALIVE int get_team_invasion_target_y(int teamId) { return g_world.getTeamInvasionTargetY(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_survival_wave() { return g_world.getSurvivalWave(); }
 EMSCRIPTEN_KEEPALIVE void compute_city_candidates(int teamId) { g_world.computeCityCandidatesForTeam(teamId); }
 EMSCRIPTEN_KEEPALIVE int32_t* get_city_candidates_ptr() { return g_world.getCityCandidatesPtr(); }

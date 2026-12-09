@@ -438,12 +438,39 @@ struct PlayerOrder {
 };
 
 struct OffensiveOrder {
-    bool active; int dir; int ticksRemaining; int initiativeTicks; int anchorIdx; int nationId;
-    OffensiveOrder() : active(false), dir(DIR_RIGHT), ticksRemaining(0), initiativeTicks(0), anchorIdx(-1), nationId(0) {}
+    bool active;
+    int dir;
+    int targetX;
+    int targetY;
+    int vecX;
+    int vecY;
+    int ticksRemaining;
+    int initiativeTicks;
+    int anchorIdx;
+    int nationId;
+    OffensiveOrder()
+        : active(false), dir(DIR_RIGHT), targetX(0), targetY(0), vecX(1), vecY(0),
+          ticksRemaining(0), initiativeTicks(0), anchorIdx(-1), nationId(0) {}
 };
-struct ActionCooldowns {
-    int rem[6]; int maxVal[6];
-    ActionCooldowns() { for (int i = 0; i < 6; ++i) { rem[i] = 0; maxVal[i] = 1; } }
+
+struct RearAlert {
+    bool active;
+    int x;
+    int y;
+    int reactTick;
+    RearAlert() : active(false), x(0), y(0), reactTick(0) {}
+};
+
+struct QueuedTacticalOrder {
+    uint8_t kind;  // 1 = Envio dirigido, 2 = Invasion Bresenham
+    uint8_t param; // Nivel de envio (0..2)
+    int ox;
+    int oy;
+    int tx;
+    int ty;
+    QueuedTacticalOrder() : kind(0), param(0), ox(0), oy(0), tx(0), ty(0) {}
+    QueuedTacticalOrder(uint8_t k, uint8_t p, int x0, int y0, int x1, int y1)
+        : kind(k), param(p), ox(x0), oy(y0), tx(x1), ty(y1) {}
 };
 
 struct NeighborList {
@@ -480,8 +507,6 @@ private:
     int playerUpgrades[6];
     uint32_t survivalSeed;
     int survivalWave;
-    int survivalWaveCount;
-    int survivalWaveTimer;
     uint32_t invGrowthLUT[256];
 
     // Cuadricula principal y espejo SoA para lecturas calientes en L1/L2
@@ -557,7 +582,6 @@ private:
     Core::DynamicArray<int> nationCityCounts;
     Core::DynamicArray<int32_t> nationAttackMultFP;
     Core::DynamicArray<int32_t> nationDefenseMultFP;
-    Core::DynamicArray<int64_t> nationManpowerFP;
     Core::DynamicArray<float> nationCentroidX;
     Core::DynamicArray<float> nationCentroidY;
 
@@ -571,11 +595,11 @@ private:
     Core::DynamicArray<int64_t> teamTreasuryFP;
     Core::DynamicArray<int32_t> teamIncomeFP;
     Core::DynamicArray<OffensiveOrder> teamOffensives;
-    Core::DynamicArray<ActionCooldowns> teamCooldowns;
-    Core::DynamicArray<int64_t> teamTreasuryCapFP;
-    Core::DynamicArray<int32_t> teamUpkeepFP;
-    Core::DynamicArray<uint8_t> teamInDeficit;
+    Core::DynamicArray<int32_t> teamExperienceFP;
+    Core::DynamicArray<RearAlert> teamRearAlerts;
     Core::DynamicArray<int> teamActionCooldowns;
+    Core::CircularQueue<QueuedTacticalOrder> tacticalOrderQueue;
+    Core::DynamicArray<int32_t> queuedOrdersExportBuf;
 
     Core::DynamicArray<uint32_t> pixelBuffer;
     Core::DynamicArray<uint16_t> metaBuffer;
@@ -782,29 +806,6 @@ private:
         if (pos < teamActionCooldowns.size()) teamActionCooldowns[pos] = computeScaledCooldown(team, actionIdx);
     }
 
-    static inline uint32_t xorshift32(uint32_t& s) { if (s == 0) s = 2463534242u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
-    static inline int32_t hashNoise2D(int x, int y, uint32_t seed) {
-        uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + seed * 1442695041u;
-        h = (h ^ (h >> 13)) * 1274126177u; return static_cast<int32_t>((h ^ (h >> 16)) & 1023u);
-    }
-    static inline int32_t smoothValueNoise(int x, int y, int scale, uint32_t seed) {
-        int gx = x / scale, gy = y / scale, fx = ((x % scale) << 10) / scale, fy = ((y % scale) << 10) / scale;
-        int32_t v00 = hashNoise2D(gx, gy, seed), v10 = hashNoise2D(gx + 1, gy, seed), v01 = hashNoise2D(gx, gy + 1, seed), v11 = hashNoise2D(gx + 1, gy + 1, seed);
-        int32_t ix0 = v00 + (((v10 - v00) * fx) >> 10), ix1 = v01 + (((v11 - v01) * fx) >> 10);
-        return ix0 + (((ix1 - ix0) * fy) >> 10);
-    }
-    int computeActionCooldown(uint16_t team, int actionIdx) const {
-        static const int BASE_CD[6] = { 24, 60, 35, 18, 90, 45 }; static const int MIN_CD[6] = { 6, 15, 9, 5, 22, 12 };
-        if (actionIdx < 0 || actionIdx >= 6) return 10;
-        int nc = (team > 0 && team < teamProductiveCities.size()) ? teamProductiveCities[team] : 0;
-        int eff = (BASE_CD[actionIdx] * 1024) / (1024 + 160 * nc);
-        return eff < MIN_CD[actionIdx] ? MIN_CD[actionIdx] : eff;
-    }
-    bool checkAndTriggerCooldown(uint16_t team, int actionIdx) {
-        if (gameMode == MODE_SANDBOX) return true;
-        if (team == 0 || team >= teamCooldowns.size() || actionIdx < 0 || actionIdx >= 6 || teamCooldowns[team].rem[actionIdx] > 0) return false;
-        int cd = computeActionCooldown(team, actionIdx); teamCooldowns[team].rem[actionIdx] = cd; teamCooldowns[team].maxVal[actionIdx] = cd; return true;
-    }
     bool spendTreasury(uint16_t team, int costUnits) {
         if (gameMode == MODE_SANDBOX) return true;
         if (team == 0 || team >= teamTreasuryFP.size()) return false;
@@ -925,12 +926,109 @@ private:
         return copyCount > 0;
     }
 
+    inline bool isVulnerableRearCell(int idx) const {
+        uint16_t t = hotTeam[idx];
+        if (t == 0 || hotTerrain[idx] == TERRAIN_F) return false;
+        const TeamConfig& cfg = getConfigSafe(t);
+        int32_t thresh = (cfg.targetEquilibriumFP * 580) >> FP_SHIFT;
+        return hotTroopsFP[idx] < thresh;
+    }
+
+    inline int32_t getTeamXpMultFP(uint16_t team) const {
+        if (team == 0 || team >= teamExperienceFP.size()) return FP_ONE;
+        int64_t xp = teamExperienceFP[team];
+        if (xp <= 0) return FP_ONE;
+        int64_t bonus = (static_cast<int64_t>(FP_ONE) * xp) / (xp + (24LL << FP_SHIFT));
+        return FP_ONE + static_cast<int32_t>(bonus);
+    }
+
+    inline void addTeamExperience(uint16_t team, int32_t deltaFP) {
+        if (gameMode == MODE_SANDBOX || deltaFP <= 0 || team == 0 || team >= teamExperienceFP.size()) return;
+        int64_t nextVal = static_cast<int64_t>(teamExperienceFP[team]) + deltaFP;
+        if (nextVal > (500LL << FP_SHIFT)) nextVal = (500LL << FP_SHIFT);
+        teamExperienceFP[team] = static_cast<int32_t>(nextVal);
+    }
+
+    inline int computeInvasionCostForArea(int nationArea) const {
+        int c = 20 + (nationArea / 5);
+        return c > 90 ? 90 : c;
+    }
+
+    inline int32_t getRequiredDispatchSurplusFP(int level) const {
+        if (level <= 0) return FP_ONE * 4;
+        if (level == 1) return FP_ONE * 8;
+        return FP_ONE * 14;
+    }
+
+    int32_t computeLocalSurplusFP(int cx, int cy, uint16_t team, int radius) const {
+        if (team == 0 || radius <= 0) return 0;
+        if (radius > 6) radius = 6;
+        const TeamConfig& cfg = getConfigSafe(team);
+        int32_t eqRef = (cfg.targetEquilibriumFP * 768) >> FP_SHIFT;
+        int minX = cx - radius; if (minX < 0) minX = 0;
+        int maxX = cx + radius; if (maxX >= width) maxX = width - 1;
+        int minY = cy - radius; if (minY < 0) minY = 0;
+        int maxY = cy + radius; if (maxY >= height) maxY = height - 1;
+        int64_t sum = 0;
+        for (int y = minY; y <= maxY; ++y) {
+            int dy = absInt(y - cy);
+            int rBase = y * width;
+            for (int x = minX; x <= maxX; ++x) {
+                if (dy + absInt(x - cx) > radius) continue;
+                int idx = rBase + x;
+                if (hotTeam[idx] == team && hotTroopsFP[idx] > eqRef) {
+                    sum += static_cast<int64_t>(hotTroopsFP[idx] - eqRef);
+                }
+            }
+        }
+        return sum > 0x7FFFFFFF ? 0x7FFFFFFF : static_cast<int32_t>(sum);
+    }
+
+    void notifyRearAlert(uint16_t victimTeam, int x, int y) {
+        if (gameMode == MODE_SANDBOX || victimTeam == 0 || victimTeam >= teamRearAlerts.size()) return;
+        if (!teamConfigs[victimTeam].isAI) return;
+        if (!teamRearAlerts[victimTeam].active) {
+            teamRearAlerts[victimTeam].active = true;
+            teamRearAlerts[victimTeam].x = x;
+            teamRearAlerts[victimTeam].y = y;
+            teamRearAlerts[victimTeam].reactTick = currentTick + 12;
+        }
+    }
+
     void applyBeachheadAssault(int cx, int cy, uint16_t teamId, int32_t troopsFP, uint8_t unitType, int prevX, int prevY) {
         bool isTank = (unitType == UNIT_TANK);
         bool tankBonus = isTank && (!inBounds(prevX, prevY) || hotTerrain[index(prevX, prevY)] != TERRAIN_J);
         int32_t baseStrength = tankBonus ? ((FP_ONE * 8) + ((troopsFP * 5) >> 1)) : ((FP_ONE * 3) + ((troopsFP * 3) >> 1));
         int32_t perCellTroops = (troopsFP / (isTank ? 4 : 3));
         if (perCellTroops < FP_ONE * 2) perCellTroops = FP_ONE * 2;
+
+        bool isRearBreak = false;
+        bool isDenseFront = false;
+        int tIdx = index(cx, cy);
+        uint16_t enemyTeam = hotTeam[tIdx];
+        if (gameMode != MODE_SANDBOX && enemyTeam != 0 && enemyTeam != teamId) {
+            if (isVulnerableRearCell(tIdx)) {
+                isRearBreak = true;
+                notifyRearAlert(enemyTeam, cx, cy);
+            } else {
+                const TeamConfig& eCfg = getConfigSafe(enemyTeam);
+                if (hotTerrain[tIdx] == TERRAIN_F || currentGrid[tIdx].col.entrenchTicks >= 20 || hotTroopsFP[tIdx] >= eCfg.targetEquilibriumFP) {
+                    isDenseFront = true;
+                }
+                if (hotTerrain[tIdx] == TERRAIN_C || currentGrid[tIdx].col.cityDist <= 4) {
+                    notifyRearAlert(enemyTeam, cx, cy);
+                }
+            }
+        }
+
+        if (isRearBreak) {
+            baseStrength = static_cast<int32_t>((static_cast<int64_t>(baseStrength) * 1434) >> FP_SHIFT);
+            addTeamExperience(teamId, (FP_ONE * 5) >> 1);
+        } else if (isDenseFront && unitType == UNIT_INFANTRY) {
+            baseStrength = static_cast<int32_t>((static_cast<int64_t>(baseStrength) * 666) >> FP_SHIFT);
+            perCellTroops = static_cast<int32_t>((static_cast<int64_t>(perCellTroops) * 614) >> FP_SHIFT);
+            if (perCellTroops < FP_ONE) perCellTroops = FP_ONE;
+        }
 
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
@@ -944,15 +1042,21 @@ private:
                 }
             }
         }
-        for (int k = 0; k < 12; ++k) {
-            int nx = cx + DX2[k], ny = cy + DY2[k];
-            if (!inBounds(nx, ny)) continue;
-            int nIdx = index(nx, ny);
-            if (hotTeam[nIdx] != 0 && hotTeam[nIdx] != teamId) {
-                Cell& dCell = ensureDirty(nIdx);
-                dCell.col.disorgTimer = 10;
-                dCell.col.entrenchTicks = 0;
-                markActiveNext(nIdx);
+
+        int shockRad = isRearBreak ? 3 : 2;
+        uint8_t shockDur = isRearBreak ? 14 : (isDenseFront && unitType == UNIT_INFANTRY ? 4 : 10);
+        for (int dy = -shockRad; dy <= shockRad; ++dy) {
+            for (int dx = -shockRad; dx <= shockRad; ++dx) {
+                if (absInt(dx) + absInt(dy) > shockRad) continue;
+                int nx = cx + dx, ny = cy + dy;
+                if (!inBounds(nx, ny)) continue;
+                int nIdx = index(nx, ny);
+                if (hotTeam[nIdx] != 0 && hotTeam[nIdx] != teamId) {
+                    Cell& dCell = ensureDirty(nIdx);
+                    if (dCell.col.disorgTimer < shockDur) dCell.col.disorgTimer = shockDur;
+                    if (isRearBreak || !isDenseFront || unitType != UNIT_INFANTRY) dCell.col.entrenchTicks = 0;
+                    markActiveNext(nIdx);
+                }
             }
         }
     }
@@ -997,52 +1101,19 @@ private:
             }
         }
 
-        int teamForts[64] = {0};
-        int teamAAs[64] = {0};
-        int teamUnits[64] = {0};
-        for (int cy = 0; cy < chunkH; ++cy) {
-            int y0 = cy << CHUNK_SHIFT, y1 = y0 + CHUNK_SIZE; if (y1 > height) y1 = height;
-            int cRow = cy * chunkW;
-            for (int cx = 0; cx < chunkW; ++cx) {
-                if (chunkOccupiedCount[cRow + cx] == 0) continue;
-                int x0 = cx << CHUNK_SHIFT, x1 = x0 + CHUNK_SIZE; if (x1 > width) x1 = width;
-                for (int y = y0; y < y1; ++y) {
-                    int rBase = y * width;
-                    for (int x = x0; x < x1; ++x) {
-                        int idx = rBase + x;
-                        uint16_t tm = hotTeam[idx];
-                        if (tm > 0 && tm < 64) {
-                            if (hotTerrain[idx] == TERRAIN_F) ++teamForts[tm];
-                            if (currentGrid[idx].col.structureType == STRUCT_AA) ++teamAAs[tm];
-                        }
-                    }
-                }
-            }
-        }
-        for (int i = 0; i < mobileUnits.size(); ++i) {
-            if (mobileUnits[i].active && mobileUnits[i].teamId < 64) ++teamUnits[mobileUnits[i].teamId];
-        }
-
         for (int t = 1; t < tCount; ++t) {
             if (!teamConfigs[t].active) { teamIncomeFP[t] = 0; continue; }
             int fertile = teamFertileCells[t];
             int stdCells = teamAreas[t] - fertile - teamCityCounts[t];
             if (stdCells < 0) stdCells = 0;
-            int32_t grossInc = stdCells * 16 + fertile * 82 + teamProductiveCities[t] * 665;
-            int32_t upkeep = (t < 64) ? (teamForts[t] * 28 + teamAAs[t] * 48 + teamUnits[t] * 96) : 0;
-            int32_t netInc = grossInc - upkeep;
+            int32_t netInc = stdCells * 18 + fertile * 96 + teamProductiveCities[t] * 720;
+            if (gameMode == MODE_CAMPAIGN && t == playerTeamId) {
+                netInc = static_cast<int32_t>((static_cast<int64_t>(netInc) * 1126) >> FP_SHIFT);
+            }
             teamIncomeFP[t] = netInc;
-            int64_t capFP = (static_cast<int64_t>(80 + teamProductiveCities[t] * 60)) << FP_SHIFT;
-            teamTreasuryCapFP[t] = capFP;
             if (addToTreasury) {
                 teamTreasuryFP[t] += netInc;
-                if (teamTreasuryFP[t] > capFP) teamTreasuryFP[t] = capFP;
-                if (teamTreasuryFP[t] <= 0) {
-                    teamTreasuryFP[t] = 0;
-                    teamInDeficit[t] = 1;
-                } else {
-                    teamInDeficit[t] = 0;
-                }
+                if (teamTreasuryFP[t] < 0) teamTreasuryFP[t] = 0;
             }
         }
     }
@@ -1119,6 +1190,10 @@ private:
         int64_t eq64 = (static_cast<int64_t>(cfg.targetEquilibriumFP) * tp.regenMultFP) >> FP_SHIFT;
         eq64 = (eq64 * c.growthFactor) >> GROWTH_SHIFT;
         if (c.col.cityDist <= rules.cityAdminRadius) eq64 += (FP_ONE * 2);
+        if (gameMode != MODE_SANDBOX && nSize > 36 && c.col.borderDist >= 2 &&
+            c.col.cityDist > rules.cityAdminRadius && c.terrain != TERRAIN_C) {
+            eq64 = (eq64 * 640) >> FP_SHIFT;
+        }
         if (c.terrain == TERRAIN_C) {
             eq64 = (static_cast<int64_t>(maxCap) * 3) >> 2;
             if (isCityInProduction(cellIdx)) eq64 = (eq64 * 768) >> FP_SHIFT;
@@ -1149,7 +1224,9 @@ private:
             teamConfigs.pushBack(TeamConfig());
             teamAreas.pushBack(0); teamFertileCells.pushBack(0); teamTroopsFP.pushBack(0);
             teamNationCounts.pushBack(0); teamCityCounts.pushBack(0);
-            teamProductiveCities.pushBack(0); teamTreasuryFP.pushBack(0); teamIncomeFP.pushBack(0); teamOffensives.pushBack(OffensiveOrder()); teamCooldowns.pushBack(ActionCooldowns()); teamTreasuryCapFP.pushBack(FP_ONE * 80); teamUpkeepFP.pushBack(0); teamInDeficit.pushBack(0); teamTreasuryCapFP.pushBack(FP_ONE * 80); teamInDeficit.pushBack(0); for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0); teamOffensives.pushBack(OffensiveOrder());
+            teamProductiveCities.pushBack(0); teamTreasuryFP.pushBack(0); teamIncomeFP.pushBack(0);
+            teamOffensives.pushBack(OffensiveOrder()); teamExperienceFP.pushBack(0); teamRearAlerts.pushBack(RearAlert());
+            for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0);
             if (id > 0) assignDefaultTeamColor(id);
         }
         if (teamId > 0) teamConfigs[teamId].active = true;
@@ -1176,11 +1253,33 @@ private:
             cDist = c.col.cityDist;
             if (c.col.disorgTimer > 0) flags |= 32;
             if (c.col.structureType == STRUCT_AA) flags |= 256;
+            if (c.col.beachheadTimer > 0) flags |= 512;
+            if (c.col.scorchTimer > 0) flags |= 1024;
 
             if (c.col.teamId > 0) {
                 const TeamConfig& cfg = getConfigSafe(c.col.teamId);
                 uint32_t baseCol = cfg.colorRGBA;
                 if (cfg.surgeThresholdFP > 0 && c.col.localTroopsFP >= cfg.surgeThresholdFP) flags |= 128;
+                if (c.col.entrenchTicks >= 30) flags |= 2048;
+
+                bool isDisconnected = (c.nationId > 0 && c.nationId < nationHasCity.size() &&
+                                       nationHasCity[c.nationId] == 0 && totalCities > 0);
+                if (isDisconnected) flags |= 4096;
+                if (gameMode != MODE_SANDBOX && isVulnerableRearCell(i)) flags |= 16384;
+
+                if (c.terrain != TERRAIN_F && c.col.disorgTimer == 0) {
+                    int cx = i % width, cy = i / width;
+                    for (int d = 0; d < 4; ++d) {
+                        int nx = cx + DX[d], ny = cy + DY[d];
+                        if (inBounds(nx, ny)) {
+                            const Cell& nb = currentGrid[index(nx, ny)];
+                            if (nb.terrain == TERRAIN_F && nb.col.teamId == c.col.teamId && nb.col.disorgTimer == 0) {
+                                flags |= 8192;
+                                break;
+                            }
+                        }
+                    }
+                }
 
                 if (c.terrain == TERRAIN_C) {
                     uint8_t r = static_cast<uint8_t>(((baseCol & 255) + 250) >> 1);
@@ -1200,10 +1299,21 @@ private:
                     if (r < 15) r = 15; if (r > 255) r = 255;
                     if (g < 15) g = 15; if (g > 255) g = 255;
                     if (b < 15) b = 15; if (b > 255) b = 255;
+                    if (isDisconnected) {
+                        int luma = (r * 3 + g * 6 + b) / 10;
+                        r = (r * 5 + luma * 5) / 10;
+                        g = (g * 5 + luma * 5) / 10;
+                        b = (b * 5 + luma * 5) / 10;
+                    }
+                    if (c.col.beachheadTimer > 0) {
+                        r = (r * 3 + 56) >> 2;
+                        g = (g * 3 + 225) >> 2;
+                        b = (b * 3 + 245) >> 2;
+                    }
                     pxColor = packRGBA(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b));
                 }
             } else if (c.col.scorchTimer > 0) {
-                pxColor = packRGBA(82, 42, 30);
+                pxColor = packRGBA(94, 40, 26);
             } else {
                 int delta = (static_cast<int>(c.growthFactor) - 64) / 4;
                 int r = 88, g = 136, b = 96; // Pradera natural
@@ -1270,6 +1380,25 @@ private:
             prodExportBuf.pushBack(p.teamId); prodExportBuf.pushBack(p.unitType);
             prodExportBuf.pushBack(p.ticksRemaining); prodExportBuf.pushBack(p.totalTicks);
             prodExportBuf.pushBack(p.blockedByWar);
+        }
+        rebuildQueuedOrdersExport();
+    }
+
+    void rebuildQueuedOrdersExport() {
+        queuedOrdersExportBuf.clear();
+        QueuedTacticalOrder items[4];
+        int count = 0;
+        while (!tacticalOrderQueue.isEmpty() && count < 4) {
+            items[count++] = tacticalOrderQueue.dequeue();
+        }
+        for (int i = 0; i < count; ++i) {
+            tacticalOrderQueue.enqueue(items[i]);
+            queuedOrdersExportBuf.pushBack(items[i].kind);
+            queuedOrdersExportBuf.pushBack(items[i].ox);
+            queuedOrdersExportBuf.pushBack(items[i].oy);
+            queuedOrdersExportBuf.pushBack(items[i].tx);
+            queuedOrdersExportBuf.pushBack(items[i].ty);
+            queuedOrdersExportBuf.pushBack(items[i].param);
         }
     }
 
@@ -1446,12 +1575,12 @@ private:
         }
 
         nationSizes.clear(); nationTroopsFP.clear(); nationEmitForceFP.clear();
-        nationTeams.clear(); nationHasCity.clear(); nationCityCounts.clear(); nationAttackMultFP.clear(); nationDefenseMultFP.clear(); nationManpowerFP.clear();
+        nationTeams.clear(); nationHasCity.clear(); nationCityCounts.clear(); nationAttackMultFP.clear(); nationDefenseMultFP.clear();
         nationCentroidX.clear(); nationCentroidY.clear();
         cityIndices.clear(); aaIndices.clear(); borderSeeds.clear();
 
         nationSizes.pushBack(0); nationTroopsFP.pushBack(0); nationEmitForceFP.pushBack(0);
-        nationTeams.pushBack(0); nationHasCity.pushBack(0); nationCityCounts.pushBack(0); nationAttackMultFP.pushBack(FP_ONE); nationDefenseMultFP.pushBack(FP_ONE); nationManpowerFP.pushBack(0);
+        nationTeams.pushBack(0); nationHasCity.pushBack(0); nationCityCounts.pushBack(0); nationAttackMultFP.pushBack(FP_ONE); nationDefenseMultFP.pushBack(FP_ONE);
         nationCentroidX.pushBack(0.0f); nationCentroidY.pushBack(0.0f);
 
         for (int t = 0; t < teamAreas.size(); ++t) {
@@ -1543,9 +1672,15 @@ private:
                         nationTeams.pushBack(team);
                         nationHasCity.pushBack(hasCity);
                         nationCityCounts.pushBack(localCities);
-                        nationAttackMultFP.pushBack(FP_ONE + localCities * 128);
-                        nationDefenseMultFP.pushBack(FP_ONE + localCities * 154);
-                        nationManpowerFP.pushBack(static_cast<int64_t>(localCities * 12 + fertileCount * 2 + 8) << FP_SHIFT);
+                        int32_t atkMult = FP_ONE;
+                        const TeamConfig& tCfg = getConfigSafe(team);
+                        if (gameMode != MODE_SANDBOX && tCfg.organicExpansion) {
+                            int32_t sizeMult = 666 + (920 * 48) / (sizeCount + 48);
+                            int32_t xpMult = getTeamXpMultFP(team);
+                            atkMult = static_cast<int32_t>((static_cast<int64_t>(sizeMult) * xpMult) >> FP_SHIFT);
+                        }
+                        nationAttackMultFP.pushBack(atkMult);
+                        nationDefenseMultFP.pushBack(FP_ONE + localCities * 96);
                         nationCentroidX.pushBack(centX);
                         nationCentroidY.pushBack(centY);
 
@@ -1694,6 +1829,28 @@ private:
             }
         }
         updateEconomyRates(false);
+        for (int cy = 0; cy < chunkH; ++cy) {
+            int y0 = cy << CHUNK_SHIFT, y1 = y0 + CHUNK_SIZE; if (y1 > height) y1 = height;
+            int chunkRow = cy * chunkW;
+            for (int cx = 0; cx < chunkW; ++cx) {
+                if (chunkOccupiedCount[chunkRow + cx] == 0) continue;
+                int x0 = cx << CHUNK_SHIFT, x1 = x0 + CHUNK_SIZE; if (x1 > width) x1 = width;
+                for (int y = y0; y < y1; ++y) {
+                    int rowBase = y * width;
+                    for (int x = x0; x < x1; ++x) {
+                        int idx = rowBase + x;
+                        uint16_t tm = hotTeam[idx];
+                        if (tm == 0) continue;
+                        int nId = hotNationId[idx];
+                        bool wasDisc = (metaBuffer[idx * 4 + 2] & 4096) != 0;
+                        bool nowDisc = (nId > 0 && nId < nationHasCity.size() && nationHasCity[nId] == 0 && totalCities > 0);
+                        bool wasVuln = (metaBuffer[idx * 4 + 2] & 16384) != 0;
+                        bool nowVuln = (gameMode != MODE_SANDBOX && isVulnerableRearCell(idx));
+                        if (wasDisc != nowDisc || wasVuln != nowVuln) markVisualDirty(idx);
+                    }
+                }
+            }
+        }
         topologyDirty = false;
         softTopologyDirty = false;
     }
@@ -1727,8 +1884,7 @@ private:
             }
         }
         const Cell& targetCell = currentGrid[tIdx];
-        bool inDeficit = (defTeam < teamInDeficit.size() && teamInDeficit[defTeam] != 0);
-        if (targetCell.col.disorgTimer == 0 && !inDeficit) {
+        if (targetCell.col.disorgTimer == 0) {
             if (hotTerrain[tIdx] == TERRAIN_F) {
                 regionalSum = (regionalSum * 2304) >> FP_SHIFT; // Bastion: 2.25x defensa regional
             } else {
@@ -2009,13 +2165,66 @@ private:
         }
     }
 
+    void processTacticalOrderQueue() {
+        if (gameMode == MODE_SANDBOX || tacticalOrderQueue.isEmpty()) return;
+        QueuedTacticalOrder items[4];
+        int count = 0;
+        while (!tacticalOrderQueue.isEmpty() && count < 4) {
+            items[count++] = tacticalOrderQueue.dequeue();
+        }
+        int startIdx = 0;
+        if (count > 0) {
+            const QueuedTacticalOrder& ord = items[0];
+            uint16_t pTeam = static_cast<uint16_t>(playerTeamId);
+            if (!inBounds(ord.ox, ord.oy) || hotTeam[index(ord.ox, ord.oy)] != pTeam) {
+                startIdx = 1;
+            } else {
+                int res = 0;
+                if (ord.kind == 1) res = cmdDispatchDirectedInternal(ord.ox, ord.oy, ord.tx, ord.ty, ord.param, false);
+                else if (ord.kind == 2) res = cmdStartInvasionToInternal(ord.ox, ord.oy, ord.tx, ord.ty, false);
+                if (res == 1 || res == 0) startIdx = 1;
+            }
+        }
+        for (int i = startIdx; i < count; ++i) tacticalOrderQueue.enqueue(items[i]);
+    }
+
     void runCampaignAI() {
-        if (gameMode != MODE_CAMPAIGN || campaignStatus != CAMP_PLAYING) return;
+        if ((gameMode != MODE_CAMPAIGN && gameMode != MODE_SURVIVAL) || campaignStatus != CAMP_PLAYING) return;
+        int tCount = teamConfigs.size() - 1;
+
+        // Respuesta determinista acotada ante intrusiones en retaguardia (ventana fija de 12 ticks)
+        for (int t = 1; t <= tCount; ++t) {
+            if (!teamConfigs[t].active || !teamConfigs[t].isAI || teamAreas[t] <= 0) continue;
+            if (t < teamRearAlerts.size() && teamRearAlerts[t].active && currentTick >= teamRearAlerts[t].reactTick) {
+                int ax = teamRearAlerts[t].x, ay = teamRearAlerts[t].y;
+                teamRearAlerts[t].active = false;
+                int bestIdx = -1, bestDist = 0x7FFFFFFF;
+                for (int wIdx = 0; wIdx < bitWordCount; ++wIdx) {
+                    uint64_t word = activeBits[wIdx];
+                    if (word == 0) continue;
+                    int baseIdx = wIdx << 6;
+                    while (word != 0) {
+                        int idx = baseIdx + __builtin_ctzll(word);
+                        word &= (word - 1);
+                        if (hotTeam[idx] == static_cast<uint16_t>(t) && hotTroopsFP[idx] >= FP_ONE * 3) {
+                            int dist = absInt((idx % width) - ax) + absInt((idx / width) - ay);
+                            if (dist >= 2 && dist < bestDist) { bestDist = dist; bestIdx = idx; }
+                        }
+                    }
+                }
+                if (bestIdx >= 0) {
+                    int sx = bestIdx % width, sy = bestIdx / width;
+                    if (cmdDispatchDirectedInternal(sx, sy, ax, ay, 0, false) != 1) {
+                        cmdStartInvasionToInternal(sx, sy, ax, ay, false);
+                    }
+                }
+            }
+        }
+
         int period = 18 - (campaignLevel * 2);
         if (period < 8) period = 8;
         if ((currentTick % period) != 0) return;
 
-        int tCount = teamConfigs.size() - 1;
         for (int t = 1; t <= tCount; ++t) {
             if (!teamConfigs[t].active || !teamConfigs[t].isAI || teamAreas[t] <= 0) continue;
 
@@ -2132,12 +2341,6 @@ private:
         for (int i = 0; i < teamActionCooldowns.size(); ++i) {
             if (teamActionCooldowns[i] > 0) --teamActionCooldowns[i];
         }
-        for (int n = 1; n <= totalNations; ++n) {
-            int64_t mpCap = static_cast<int64_t>(nationCityCounts[n] * 24 + 16) << FP_SHIFT;
-            int64_t mpGain = static_cast<int64_t>(nationCityCounts[n] * 2 + 1) << (FP_SHIFT - 2);
-            nationManpowerFP[n] += mpGain;
-            if (nationManpowerFP[n] > mpCap) nationManpowerFP[n] = mpCap;
-        }
         for (int t = 1; t < teamOffensives.size(); ++t) {
             if (teamOffensives[t].active) {
                 if (teamOffensives[t].ticksRemaining > 1) --teamOffensives[t].ticksRemaining;
@@ -2166,6 +2369,7 @@ private:
 
         processCityProductions();
         processMobileUnits();
+        processTacticalOrderQueue();
         runCampaignAI();
 
         while (!playerOrderQueue.isEmpty()) {
@@ -2283,8 +2487,33 @@ private:
                 bool disconnectedFromCities = (nationHasCity[myNation] == 0 && totalCities > 0);
 
                 bool invading = (myTeam < teamOffensives.size() && teamOffensives[myTeam].active && teamOffensives[myTeam].nationId == myNation);
-                int invDir = invading ? teamOffensives[myTeam].dir : DIR_RIGHT;
-                if (invading) stayActive = true;
+                int invOrder[4] = { cfg.priorityOrder[0], cfg.priorityOrder[1], cfg.priorityOrder[2], cfg.priorityOrder[3] };
+                int invScore[4] = { 0, 0, 0, 0 };
+                int invMaxScore = 0;
+                int invAx = x, invAy = y, invVx = 1, invVy = 0;
+                if (invading) {
+                    stayActive = true;
+                    const OffensiveOrder& off = teamOffensives[myTeam];
+                    invAx = off.anchorIdx >= 0 ? (off.anchorIdx % width) : x;
+                    invAy = off.anchorIdx >= 0 ? (off.anchorIdx / width) : y;
+                    invVx = off.vecX; invVy = off.vecY;
+                    int ldx = off.targetX - x, ldy = off.targetY - y;
+                    if (ldx == 0 && ldy == 0) { ldx = invVx; ldy = invVy; }
+                    invScore[DIR_UP]    = -ldy;
+                    invScore[DIR_LEFT]  = -ldx;
+                    invScore[DIR_DOWN]  =  ldy;
+                    invScore[DIR_RIGHT] =  ldx;
+                    for (int a = 1; a < 4; ++a) {
+                        int key = invOrder[a];
+                        int b = a - 1;
+                        while (b >= 0 && invScore[invOrder[b]] < invScore[key]) {
+                            invOrder[b + 1] = invOrder[b];
+                            --b;
+                        }
+                        invOrder[b + 1] = key;
+                    }
+                    invMaxScore = invScore[invOrder[0]];
+                }
 
                 int32_t maxCap = FP_ONE, effEqFP = FP_ONE;
                 computeCellCapacityAndEquilibrium(c, cfg, nSize, idx, maxCap, effEqFP);
@@ -2314,20 +2543,27 @@ private:
                     if (cfg.troopRegenFP > 0 && !disconnectedFromCities) {
                         int32_t diffToEq = effEqFP - curTroops;
                         if (diffToEq > 0) {
-                            if (!(invading && c.col.borderDist > 0) && nationManpowerFP[myNation] > 0) {
+                            if (!(invading && c.col.borderDist > 0)) {
                                 int64_t restore = (static_cast<int64_t>(diffToEq) * cfg.troopRegenFP) >> (FP_SHIFT + 4);
                                 if (inAdminRadius) restore += (restore >> 1);
+                                if (gameMode == MODE_CAMPAIGN && myTeam == static_cast<uint16_t>(playerTeamId)) {
+                                    restore = (restore * 1126) >> FP_SHIFT;
+                                }
                                 if (restore < 8) restore = 8;
-                                if (restore > nationManpowerFP[myNation]) restore = nationManpowerFP[myNation];
-                                nationManpowerFP[myNation] -= restore;
                                 nextTroops += static_cast<int32_t>(restore);
                             }
-                        } else if (diffToEq < -32 && myTeam < teamInDeficit.size() && teamInDeficit[myTeam] != 0) {
-                            nextTroops -= 32; // Desgaste por sobrecarga en deficit logistico
+                        } else if (gameMode != MODE_SANDBOX && c.col.borderDist >= 2 && !inAdminRadius && diffToEq < -256) {
+                            nextTroops -= ((-diffToEq) >> 6);
                         }
                     }
-                    if (invading && curTroops > FP_ONE) {
-                        int nx = x + DX[invDir], ny = y + DY[invDir];
+                    if (invading && curTroops > FP_ONE && invMaxScore > 0) {
+                        int pushDir = invOrder[0];
+                        if (invScore[invOrder[1]] > 0) {
+                            int s0 = invScore[invOrder[0]], s1 = invScore[invOrder[1]];
+                            int phase = (absInt(x - invAx) * s1 + absInt(y - invAy) * s0 + currentTick * s1) % (s0 + s1);
+                            if (phase < s1) pushDir = invOrder[1];
+                        }
+                        int nx = x + DX[pushDir], ny = y + DY[pushDir];
                         if (inBounds(nx, ny)) {
                             int nIdx = index(nx, ny);
                             if (hotTeam[nIdx] == myTeam) {
@@ -2425,21 +2661,13 @@ private:
                     if (inEnemyBastionZoC) speedFP >>= 1;
                     if (speedFP < 1) speedFP = 1;
 
-                    int evalOrder[4];
-                    if (invading) {
-                        evalOrder[0] = invDir;
-                        int oi = 1;
-                        for (int k = 0; k < 4; ++k) if (cfg.priorityOrder[k] != invDir) evalOrder[oi++] = cfg.priorityOrder[k];
-                    } else {
-                        for (int k = 0; k < 4; ++k) evalOrder[k] = cfg.priorityOrder[k];
-                    }
-
+                    int vLen = absInt(invVx) + absInt(invVy);
                     bool hasActionableNeighbor = false;
                     int bestDir = -1; int32_t bestCostFP = 0x7FFFFFFF; bool bestIsTransit = false;
                     int64_t bestAtkForce64 = baseAtkForce64;
 
                     for (int k = 0; k < 4; ++k) {
-                        int d = evalOrder[k];
+                        int d = invOrder[k];
                         int nx = x + DX[d], ny = y + DY[d]; if (!inBounds(nx, ny)) continue;
                         int nIdx = index(nx, ny);
                         uint8_t tTerr = hotTerrain[nIdx];
@@ -2458,9 +2686,10 @@ private:
                         hasActionableNeighbor = true;
                         if (atAreaLimit && tTeam == 0 && !invading) continue;
 
+                        bool dirAligned = invading && invMaxScore > 0 && invScore[d] > 0 && (invScore[d] * 2 >= invMaxScore);
                         int64_t dirAtkForce64 = (myNation > 0 && myNation < nationAttackMultFP.size())
                             ? ((baseAtkForce64 * nationAttackMultFP[myNation]) >> FP_SHIFT) : baseAtkForce64;
-                        if (invading && d == invDir) dirAtkForce64 = (dirAtkForce64 * 1485) >> FP_SHIFT;
+                        if (dirAligned) dirAtkForce64 = (dirAtkForce64 * 1485) >> FP_SHIFT;
 
                         if (tTeam != 0) {
                             // Fronteras quietas en modo organico salvo invasion activa o ruptura cercana
@@ -2472,7 +2701,7 @@ private:
                             int64_t effTauFP = computeEffectiveDefenseTauFP(nx, ny, myTeam, target);
                             if (dirAtkForce64 * FP_ONE < (FP_ONE + effTauFP) * enemyRegForce) {
                                 if (cfg.organicExpansion && curTroops > FP_ONE) {
-                                    if (tTerr == TERRAIN_F && target.col.disorgTimer == 0) addNetFlow(idx, -(FP_ONE >> 1)); // Desgaste severo vs bastion
+                                    if (tTerr == TERRAIN_F && target.col.disorgTimer == 0) addNetFlow(idx, -(FP_ONE >> 1));
                                     else if (target.col.entrenchTicks > 30) addNetFlow(idx, -(FP_ONE >> 3));
                                 }
                                 continue;
@@ -2490,7 +2719,13 @@ private:
                             }
                             if (alliedAdj >= 3) cost = (cost * 512) >> FP_SHIFT;
                             else if (alliedAdj == 2) cost = (cost * 768) >> FP_SHIFT;
-                            if (invading && d == invDir) cost >>= 1; // Prioridad y rapidez en direccion de invasion
+                            if (dirAligned) {
+                                cost >>= 1;
+                                if (vLen > 0) {
+                                    int cross = absInt((nx - invAx) * invVy - (ny - invAy) * invVx);
+                                    if (cross <= vLen * 3) cost = (cost * 768) >> FP_SHIFT;
+                                }
+                            }
                             cost += k * 48;
                             if (cost < 128) cost = 128;
                             if (cost < bestCostFP) { bestCostFP = cost; bestDir = d; bestIsTransit = false; bestAtkForce64 = dirAtkForce64; }
@@ -2510,14 +2745,15 @@ private:
                                 else dCell.col.emissionCooldown = static_cast<int16_t>(cfg.emissionPeriod);
                             }
                         } else {
-                            int32_t effSpeed = (invading && bestDir == invDir) ? (speedFP << 1) : speedFP;
+                            bool bestAligned = invading && invMaxScore > 0 && invScore[bestDir] > 0 && (invScore[bestDir] * 2 >= invMaxScore);
+                            int32_t effSpeed = bestAligned ? (speedFP << 1) : speedFP;
                             int32_t accum = static_cast<int32_t>(c.col.expansionAccumFP) + effSpeed;
                             if (accum >= bestCostFP) {
                                 accum -= bestCostFP; if (accum > 65535) accum = 65535;
                                 int32_t surgeTransfer = 0;
-                                if ((isSurging && curTroops > effEqFP) || (invading && bestDir == invDir && curTroops > FP_ONE * 2)) {
+                                if ((isSurging && curTroops > effEqFP) || (bestAligned && curTroops > FP_ONE * 2)) {
                                     int32_t avail = curTroops - FP_ONE - getReserved(idx);
-                                    int32_t pushAmt = (invading && bestDir == invDir) ? ((curTroops - FP_ONE) >> 1) : ((curTroops - effEqFP) >> 1);
+                                    int32_t pushAmt = bestAligned ? ((curTroops - FP_ONE) >> 1) : ((curTroops - effEqFP) >> 1);
                                     if (pushAmt > avail) pushAmt = avail;
                                     if (pushAmt > 0) { addReserved(idx, pushAmt); addNetFlow(idx, -pushAmt); surgeTransfer = pushAmt; }
                                 }
@@ -2706,7 +2942,30 @@ private:
                         dCell.col.disorgTimer = 0; dCell.col.entrenchTicks = 0; dCell.col.stableTicks = 0;
                         dCell.col.beachheadTimer = winner.fromTransit ? 14 : 0;
                         dCell.col.structureType = STRUCT_NONE; dCell.col.structureCooldown = 0; dCell.col.flags = 0;
-                        if (hotTerrain[i] == TERRAIN_C) { dCell.col.cityCollapseTimer = 0; triggerProvincialCollapse(tx, ty, defTeam); }
+                        bool capturedRear = (gameMode != MODE_SANDBOX && isVulnerableRearCell(i));
+                        int32_t xpGain = FP_ONE >> 2;
+                        if (hotTerrain[i] == TERRAIN_C) {
+                            xpGain += FP_ONE * 6;
+                            dCell.col.cityCollapseTimer = 0;
+                            triggerProvincialCollapse(tx, ty, defTeam);
+                            notifyRearAlert(defTeam, tx, ty);
+                        } else if (capturedRear) {
+                            xpGain += FP_ONE;
+                            notifyRearAlert(defTeam, tx, ty);
+                            for (int k = 0; k < 12; ++k) {
+                                int rx = tx + DX2[k], ry = ty + DY2[k];
+                                if (inBounds(rx, ry)) {
+                                    int rIdx = index(rx, ry);
+                                    if (hotTeam[rIdx] == defTeam) {
+                                        Cell& rCell = ensureDirty(rIdx);
+                                        rCell.col.entrenchTicks = 0;
+                                        if (rCell.col.disorgTimer < 10) rCell.col.disorgTimer = 10;
+                                        markActiveNext(rIdx);
+                                    }
+                                }
+                            }
+                        }
+                        addTeamExperience(winner.teamId, xpGain);
                         // Supresion en cadena por ruptura sobre vecinos enemigos adyacentes
                         for (int rd = 0; rd < 4; ++rd) {
                             int rx = tx + DX[rd], ry = ty + DY[rd];
@@ -2805,6 +3064,13 @@ private:
             }
 
             markVisualDirty(idx);
+            if (oldC.terrain == TERRAIN_F || newC.terrain == TERRAIN_F) {
+                int bx = idx % width, by = idx / width;
+                for (int d = 0; d < 4; ++d) {
+                    int nx = bx + DX[d], ny = by + DY[d];
+                    if (inBounds(nx, ny)) markVisualDirty(index(nx, ny));
+                }
+            }
         }
 
         Core::swapValues(activeBits, nextActiveBits);
@@ -2820,11 +3086,14 @@ private:
     void resetDefaultTeams(bool logicMode) {
         teamConfigs.clear(); teamAreas.clear(); teamFertileCells.clear();
         teamTroopsFP.clear(); teamNationCounts.clear(); teamCityCounts.clear();
-        teamProductiveCities.clear(); teamTreasuryFP.clear(); teamIncomeFP.clear(); teamOffensives.clear(); teamCooldowns.clear(); teamTreasuryCapFP.clear(); teamUpkeepFP.clear(); teamInDeficit.clear(); teamTreasuryCapFP.clear(); teamInDeficit.clear(); teamActionCooldowns.clear();
+        teamProductiveCities.clear(); teamTreasuryFP.clear(); teamIncomeFP.clear();
+        teamOffensives.clear(); teamExperienceFP.clear(); teamRearAlerts.clear(); teamActionCooldowns.clear();
 
         teamConfigs.pushBack(TeamConfig()); teamAreas.pushBack(0); teamFertileCells.pushBack(0);
         teamTroopsFP.pushBack(0); teamNationCounts.pushBack(0); teamCityCounts.pushBack(0);
-        teamProductiveCities.pushBack(0); teamTreasuryFP.pushBack(0); teamIncomeFP.pushBack(0); teamOffensives.pushBack(OffensiveOrder()); teamCooldowns.pushBack(ActionCooldowns()); teamTreasuryCapFP.pushBack(FP_ONE * 80); teamUpkeepFP.pushBack(0); teamInDeficit.pushBack(0); teamTreasuryCapFP.pushBack(FP_ONE * 80); teamInDeficit.pushBack(0); for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0);
+        teamProductiveCities.pushBack(0); teamTreasuryFP.pushBack(0); teamIncomeFP.pushBack(0);
+        teamOffensives.pushBack(OffensiveOrder()); teamExperienceFP.pushBack(0); teamRearAlerts.pushBack(RearAlert());
+        for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0);
 
         for (uint16_t t = 1; t <= 3; ++t) {
             ensureTeamExists(t);
@@ -2859,17 +3128,16 @@ private:
         cfg.maxCellTroopsFP = 12288 + playerUpgrades[2] * 2048;
         cfg.transitMaxForceFP = 16384 + playerUpgrades[3] * 4096;
         if (gameMode == MODE_CAMPAIGN) {
-            if (campaignLevel > 0) {
-                int baseLimit = 28 + campaignLevel * 4;
-                cfg.maxAreaLimit = baseLimit + playerUpgrades[4] * 5;
-                cfg.expansionFrictionFP = (96 - playerUpgrades[4] * 12) > 24 ? (96 - playerUpgrades[4] * 12) : 24;
-            } else {
-                if (cfg.maxAreaLimit > 0) cfg.maxAreaLimit += playerUpgrades[4] * 5;
-                if (cfg.expansionFrictionFP > 24) {
-                    int32_t reduced = cfg.expansionFrictionFP - playerUpgrades[4] * 12;
-                    cfg.expansionFrictionFP = reduced > 24 ? reduced : 24;
-                }
-            }
+            cfg.maxAreaLimit = 0;
+            int32_t baseFric = (campaignLevel > 0) ? 140 : 96;
+            int32_t stepFric = (campaignLevel > 0) ? 18 : 12;
+            int32_t minFric  = (campaignLevel > 0) ? 40 : 24;
+            int32_t reduced  = baseFric - playerUpgrades[4] * stepFric;
+            cfg.expansionFrictionFP = reduced > minFric ? reduced : minFric;
+        } else if (gameMode == MODE_SURVIVAL) {
+            cfg.maxAreaLimit = 0;
+            int32_t reduced = 128 - playerUpgrades[4] * 16;
+            cfg.expansionFrictionFP = reduced > 36 ? reduced : 36;
         } else {
             cfg.expansionFrictionFP = (4 - playerUpgrades[4]) > 1 ? (4 - playerUpgrades[4]) : 1;
         }
@@ -2885,9 +3153,9 @@ public:
           activeCellCount(0), nextActiveCellCount(0), intentPoolUsed(0),
           curIntentStamp(1), curDefCacheStamp(1), curVisDirtyStamp(1),
           curFlowStamp(1), curReserveStamp(1), reusableQueue(256), subBfsQueue(64),
-          curAuxStamp(1), curDirtyStamp(1), playerOrderQueue(64) {
+          curAuxStamp(1), curDirtyStamp(1), tacticalOrderQueue(8), playerOrderQueue(64) {
         for (int i = 0; i < 6; ++i) playerUpgrades[i] = 0;
-        survivalSeed = 1337u; survivalWaveCount = 0; survivalWaveTimer = 60;
+        survivalSeed = 1337u; survivalWave = 0;
         invGrowthLUT[0] = static_cast<uint32_t>(GROWTH_BASE << 10);
         for (int g = 1; g < 256; ++g) invGrowthLUT[g] = static_cast<uint32_t>((GROWTH_BASE << 10) / g);
         resetDefaultTeams(false);
@@ -2932,6 +3200,8 @@ public:
         dirtyStamp.resize(total, 0);     dirtyStamp.fill(0);     curDirtyStamp = 1;
         pixelBuffer.resize(total, 0);
         metaBuffer.resize(total * 4, 0);
+        tacticalOrderQueue.clear();
+        queuedOrdersExportBuf.clear();
         playerOrderQueue.clear();
         historyTree.reset(total, 0);
     }
@@ -3335,34 +3605,50 @@ public:
         computeTopologyAndTelemetry(); rebuildActiveSet(); rebuildExportBuffers(); updateAllVisuals();
     }
 
-    bool cmdDispatchDirected(int ox, int oy, int tx, int ty, int level) {
-        if (!inBounds(ox, oy) || !inBounds(tx, ty)) return false;
+    int cmdDispatchDirectedInternal(int ox, int oy, int tx, int ty, int level, bool allowQueue) {
+        if (!inBounds(ox, oy) || !inBounds(tx, ty)) return 0;
+        if (ox == tx && oy == ty) return 0;
         int oIdx = index(ox, oy);
         uint16_t team = hotTeam[oIdx];
         int nId = hotNationId[oIdx];
-        if (team == 0 || nId <= 0) return false;
+        if (team == 0 || nId <= 0) return 0;
         const TeamConfig& cfg = getConfigSafe(team);
-
-        int supplyCost = (level == 0) ? COST_DISPATCH_LOW : (level == 1 ? COST_DISPATCH_MED : COST_DISPATCH_HIGH);
-        if (!isActionReady(team, 0)) return false;
-        if (gameMode != MODE_SANDBOX && teamTreasuryFP[team] < (static_cast<int64_t>(supplyCost) << FP_SHIFT)) return false;
 
         MobileUnit u;
         u.teamId = team; u.type = UNIT_INFANTRY; u.active = 1;
-        if (!computeGroundPath(ox, oy, tx, ty, u)) return false;
+        if (!computeGroundPath(ox, oy, tx, ty, u)) return 0;
+
+        int supplyCost = (level == 0) ? COST_DISPATCH_LOW : (level == 1 ? COST_DISPATCH_MED : COST_DISPATCH_HIGH);
+        bool cdOk = isActionReady(team, 0);
+        bool treasOk = (gameMode == MODE_SANDBOX) || (teamTreasuryFP[team] >= (static_cast<int64_t>(supplyCost) << FP_SHIFT));
+        bool surplusOk = (gameMode == MODE_SANDBOX) || (computeLocalSurplusFP(ox, oy, team, cfg.supplyRadius + 1) >= getRequiredDispatchSurplusFP(level));
+
+        if (!cdOk || !treasOk || !surplusOk) {
+            if (allowQueue && gameMode != MODE_SANDBOX && team == static_cast<uint16_t>(playerTeamId) && tacticalOrderQueue.size() < 3) {
+                tacticalOrderQueue.enqueue(QueuedTacticalOrder(1, static_cast<uint8_t>(level < 0 ? 0 : (level > 2 ? 2 : level)), ox, oy, tx, ty));
+                rebuildQueuedOrdersExport();
+                return 2;
+            }
+            return -1;
+        }
 
         int32_t pctFP = (level == 0) ? 154 : (level == 1 ? 358 : 614);
         int64_t req64 = (nationTroopsFP[nId] * pctFP) >> FP_SHIFT;
         if (cfg.transitMaxForceFP > 0 && req64 > cfg.transitMaxForceFP) req64 = cfg.transitMaxForceFP;
         int32_t sentFP = consumeRadialSupply(ox, oy, team, cfg.supplyRadius + 2, static_cast<int32_t>(req64), true);
-        if (sentFP <= 0) return false;
+        if (sentFP <= 0) return -1;
 
         spendTreasury(team, supplyCost);
         triggerActionCooldown(team, 0);
         u.troopsFP = sentFP;
         spawnMobileUnit(u);
         rebuildExportBuffers();
-        return true;
+        return 1;
+    }
+
+    int cmdDispatchDirected(int ox, int oy, int tx, int ty, int level, bool allowQueue = false) {
+        int r = cmdDispatchDirectedInternal(ox, oy, tx, ty, level, allowQueue);
+        return r < 0 ? 0 : r;
     }
 
     bool cmdBuildRoad(int x, int y, int teamId) {
@@ -3410,6 +3696,10 @@ public:
                                 syncHotCell(cIdx);
                                 wakeCellAndRadius2Current(cIdx);
                                 updateCellVisual(cIdx);
+                                for (int nd = 0; nd < 4; ++nd) {
+                                    int ax = xx + DX[nd], ay = yy + DY[nd];
+                                    if (inBounds(ax, ay)) updateCellVisual(index(ax, ay));
+                                }
                                 ++fortified;
                             }
                         }
@@ -3426,7 +3716,12 @@ public:
         syncHotCell(idx);
         wakeCellAndRadius2Current(idx);
         triggerActionCooldown(uTeam, 2);
-        updateCellVisual(idx); ++renderVersion;
+        updateCellVisual(idx);
+        for (int nd = 0; nd < 4; ++nd) {
+            int ax = x + DX[nd], ay = y + DY[nd];
+            if (inBounds(ax, ay)) updateCellVisual(index(ax, ay));
+        }
+        ++renderVersion;
         return true;
     }
 
@@ -3479,23 +3774,59 @@ public:
         return true;
     }
 
-    bool cmdStartInvasion(int x, int y, int dir) {
-        if (!inBounds(x, y) || dir < 0 || dir > 3) return false;
-        int idx = index(x, y);
+    int cmdStartInvasionToInternal(int ox, int oy, int tx, int ty, bool allowQueue) {
+        if (!inBounds(ox, oy) || !inBounds(tx, ty)) return 0;
+        if (ox == tx && oy == ty) return 0;
+        int idx = index(ox, oy);
         uint16_t team = hotTeam[idx];
         int nId = hotNationId[idx];
-        if (team == 0 || nId <= 0 || team >= teamOffensives.size()) return false;
-        if (!isActionReady(team, 1)) return false;
-        int dynCost = 10 + ((nationSizes[nId] * 3) >> 2);
-        if (!spendTreasury(team, dynCost)) return false;
+        if (team == 0 || nId <= 0 || team >= teamOffensives.size()) return 0;
+
+        int dynCost = computeInvasionCostForArea(nationSizes[nId]);
+        bool cdOk = isActionReady(team, 1);
+        bool treasOk = (gameMode == MODE_SANDBOX) || (teamTreasuryFP[team] >= (static_cast<int64_t>(dynCost) << FP_SHIFT));
+        if (!cdOk || !treasOk) {
+            if (allowQueue && gameMode != MODE_SANDBOX && team == static_cast<uint16_t>(playerTeamId) && tacticalOrderQueue.size() < 3) {
+                tacticalOrderQueue.enqueue(QueuedTacticalOrder(2, 0, ox, oy, tx, ty));
+                rebuildQueuedOrdersExport();
+                return 2;
+            }
+            return -1;
+        }
+
+        spendTreasury(team, dynCost);
+        int vx = tx - ox, vy = ty - oy;
+        int primaryDir = (absInt(vx) >= absInt(vy)) ? (vx >= 0 ? DIR_RIGHT : DIR_LEFT) : (vy >= 0 ? DIR_DOWN : DIR_UP);
         teamOffensives[team].active = true;
-        teamOffensives[team].dir = dir;
+        teamOffensives[team].dir = primaryDir;
+        teamOffensives[team].targetX = tx;
+        teamOffensives[team].targetY = ty;
+        teamOffensives[team].vecX = vx;
+        teamOffensives[team].vecY = vy;
         teamOffensives[team].ticksRemaining = 35;
         teamOffensives[team].nationId = nId;
         teamOffensives[team].anchorIdx = idx;
         triggerActionCooldown(team, 1);
         rebuildActiveSet();
-        return true;
+        return 1;
+    }
+
+    int cmdStartInvasionTo(int ox, int oy, int tx, int ty, bool allowQueue = false) {
+        int r = cmdStartInvasionToInternal(ox, oy, tx, ty, allowQueue);
+        return r < 0 ? 0 : r;
+    }
+
+    bool cmdStartInvasion(int x, int y, int dir) {
+        if (!inBounds(x, y) || dir < 0 || dir > 3) return false;
+        int tx = x + DX[dir] * 12, ty = y + DY[dir] * 12;
+        if (tx < 0) tx = 0; if (tx >= width) tx = width - 1;
+        if (ty < 0) ty = 0; if (ty >= height) ty = height - 1;
+        return cmdStartInvasionTo(x, y, tx, ty, false) == 1;
+    }
+
+    void cmdClearOrderQueue() {
+        tacticalOrderQueue.clear();
+        rebuildQueuedOrdersExport();
     }
 
     int getActionCooldown(int teamId, int actionIdx) const {
@@ -3504,89 +3835,74 @@ public:
         return pos < teamActionCooldowns.size() ? teamActionCooldowns[pos] : 0;
     }
 
-
-
-    float getTeamTreasuryCap(int teamId) const {
-        return (teamId > 0 && teamId < teamTreasuryCapFP.size()) ? static_cast<float>(teamTreasuryCapFP[teamId]) / FP_ONE : 80.0f;
-    }
-    int getSurvivalWave() const { return survivalWaveCount; }
-
-    void spawnSurvivalWave() {
-        uint32_t s = survivalSeed + static_cast<uint32_t>(survivalWaveCount) * 7919u;
-        for (int attempt = 0; attempt < 120; ++attempt) {
-            int x = static_cast<int>(xorshift32(s) % static_cast<uint32_t>(width));
-            int y = static_cast<int>(xorshift32(s) % static_cast<uint32_t>(height));
-            int idx = index(x, y);
-            if (hotTerrain[idx] != TERRAIN_H || hotTeam[idx] != 0) continue;
-            bool coastal = false;
-            for (int d = 0; d < 4; ++d) {
-                int nx = x + DX[d], ny = y + DY[d];
-                if (inBounds(nx, ny) && hotTerrain[index(nx, ny)] == TERRAIN_N) { coastal = true; break; }
-            }
-            if (!coastal) continue;
-            applyBeachheadAssault(x, y, 2, FP_ONE * (4 + survivalWaveCount * 2), UNIT_INFANTRY, -1, -1);
-            teamOffensives[2].active = true; teamOffensives[2].dir = (x < width / 2) ? DIR_RIGHT : DIR_LEFT;
-            teamOffensives[2].ticksRemaining = 35; teamOffensives[2].initiativeTicks = 8; teamOffensives[2].anchorIdx = idx;
-            return;
-        }
+    int getInvasionCost(int x, int y) const {
+        if (!inBounds(x, y)) return 0;
+        int nId = hotNationId[index(x, y)];
+        if (nId <= 0 || nId >= nationSizes.size()) return 0;
+        return computeInvasionCostForArea(nationSizes[nId]);
     }
 
-    void loadSurvivalMap(uint32_t seed) {
-        gameMode = MODE_SURVIVAL; campaignLevel = 0; campaignStatus = CAMP_PLAYING; playerTeamId = 1;
-        survivalSeed = seed == 0 ? 1337u : seed; survivalWaveCount = 0; survivalWaveTimer = 50;
-        int w = 64, h = 64; initGrid(w, h, false);
-        rules.cityMinNationArea = 18; rules.cityMinGroupCells = 3;
-        for (uint16_t t = 1; t <= 2; ++t) { teamConfigs[t].maxAreaLimit = 0; teamConfigs[t].expansionFrictionFP = 96; teamConfigs[t].troopRegenFP = 320; teamTreasuryFP[t] = FP_ONE * 65; }
-        teamConfigs[1].isAI = false; teamConfigs[1].autoCityFounding = false; applyPlayerUpgradesToTeam(1);
-        teamConfigs[2].isAI = true; teamConfigs[2].aiArchetype = 2; teamConfigs[2].autoCityFounding = true; teamConfigs[3].active = false;
-
-        uint32_t rng = survivalSeed; int numCenters = static_cast<int>(xorshift32(rng) % 5u);
-        int cx[4], cy[4]; float baseR = (numCenters == 0) ? 20.0f : (24.0f / (1.0f + 0.35f * static_cast<float>(numCenters)));
-        if (numCenters > 0) {
-            cx[0] = (w / 2) + static_cast<int>(xorshift32(rng) % 9u) - 4; cy[0] = (h / 2) + static_cast<int>(xorshift32(rng) % 9u) - 4;
-            static const int ADX[8] = {1,1,0,-1,-1,-1,0,1}; static const int ADY[8] = {0,1,1,1,0,-1,-1,-1};
-            for (int i = 1; i < numCenters; ++i) {
-                int p = static_cast<int>(xorshift32(rng) % static_cast<uint32_t>(i)), a = static_cast<int>(xorshift32(rng) % 8u);
-                cx[i] = cx[p] + ADX[a] * static_cast<int>(baseR * 0.95f); cy[i] = cy[p] + ADY[a] * static_cast<int>(baseR * 0.95f);
-                if (cx[i] < 12) cx[i] = 12; if (cx[i] > w - 13) cx[i] = w - 13;
-                if (cy[i] < 12) cy[i] = 12; if (cy[i] > h - 13) cy[i] = h - 13;
-            }
-        }
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                int idx = index(x, y); Cell& c = currentGrid[idx]; c = Cell();
-                int wx = x + ((smoothValueNoise(x, y, 10, survivalSeed + 11u) - 512) >> 7);
-                int wy = y + ((smoothValueNoise(x, y, 10, survivalSeed + 29u) - 512) >> 7);
-                int32_t n1 = smoothValueNoise(wx < 0 ? 0 : wx, wy < 0 ? 0 : wy, 12, survivalSeed + 53u);
-                int32_t n2 = smoothValueNoise(x, y, 6, survivalSeed + 97u);
-                float pot = 0.0f;
-                if (numCenters == 0) { float dx = (wx - w * 0.5f) / 28.0f, dy = (wy - h * 0.5f) / 28.0f; pot = 1.15f - (dx * dx + dy * dy); }
-                else { for (int i = 0; i < numCenters; ++i) { float dx = static_cast<float>(wx - cx[i]), dy = static_cast<float>(wy - cy[i]); pot += (baseR * baseR) / (dx * dx + dy * dy + 16.0f); } }
-                int32_t fe = static_cast<int32_t>(pot * 420.0f) + ((((n1 * 3 + n2) >> 2) - 512) >> 1);
-                if (x <= 2 || x >= w - 3 || y <= 2 || y >= h - 3) fe = 0;
-                int32_t eb = fe >> 2; if (eb < 0) eb = 0; if (eb > 255) eb = 255;
-                if (fe < 360) { c.terrain = TERRAIN_N; c.clearTransitData(); c.col.elevation = static_cast<uint8_t>(eb > 160 ? 150 : eb); }
-                else if (fe > 820) { c.terrain = TERRAIN_N; c.clearTransitData(); c.col.elevation = static_cast<uint8_t>(eb < 180 ? 190 : eb); }
-                else { c.col.elevation = static_cast<uint8_t>(eb); c.growthFactor = static_cast<uint8_t>(48 + (n2 & 47)); c.terrain = (n2 > 760) ? TERRAIN_R : ((n2 < 200) ? TERRAIN_S : TERRAIN_H); if (c.terrain == TERRAIN_R) c.growthFactor = 112; }
-            }
-        }
-        int bestIdx = index(w / 2, h / 2), bestD = 0x7FFFFFFF;
-        for (int y = 6; y < h - 6; ++y) for (int x = 6; x < w - 6; ++x) {
-            int idx = index(x, y);
-            if (currentGrid[idx].isColonizableTerrain(rules)) { int d = absInt(x - w / 2) + absInt(y - h / 2); if (d < bestD) { bestD = d; bestIdx = idx; } }
-        }
-        int px = bestIdx % w, py = bestIdx / w;
-        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
-            int idx = index(px + dx, py + dy);
-            if (currentGrid[idx].isColonizableTerrain(rules)) { currentGrid[idx].terrain = (dx == 0 && dy == 0) ? TERRAIN_C : TERRAIN_H; currentGrid[idx].col.teamId = 1; currentGrid[idx].col.localTroopsFP = (dx == 0 && dy == 0) ? FP_ONE * 6 : FP_ONE * 3; }
-        }
-        chunksDirty = true; computeTopologyAndTelemetry(false); rebuildActiveSet(); rebuildExportBuffers(); updateAllVisuals();
+    int getDispatchSurplusPct(int x, int y, int level) const {
+        if (!inBounds(x, y)) return 0;
+        uint16_t team = hotTeam[index(x, y)];
+        if (team == 0) return 0;
+        const TeamConfig& cfg = getConfigSafe(team);
+        int32_t req = getRequiredDispatchSurplusFP(level);
+        if (req <= 0) return 100;
+        int32_t avail = computeLocalSurplusFP(x, y, team, cfg.supplyRadius + 1);
+        int pct = static_cast<int>((static_cast<int64_t>(avail) * 100) / req);
+        return pct > 100 ? 100 : (pct < 0 ? 0 : pct);
     }
+
+    float getTeamExperience(int teamId) const {
+        return (teamId > 0 && teamId < teamExperienceFP.size()) ? static_cast<float>(teamExperienceFP[teamId]) / FP_ONE : 0.0f;
+    }
+
+    int getTeamXpBonusPct(int teamId) const {
+        if (teamId <= 0 || teamId >= teamExperienceFP.size()) return 0;
+        int32_t m = getTeamXpMultFP(static_cast<uint16_t>(teamId));
+        return ((m - FP_ONE) * 100) >> FP_SHIFT;
+    }
+
+    float getCellAttackMult(int x, int y) const {
+        if (!inBounds(x, y)) return 1.0f;
+        int nId = hotNationId[index(x, y)];
+        if (nId <= 0 || nId >= nationAttackMultFP.size()) return 1.0f;
+        return static_cast<float>(nationAttackMultFP[nId]) / FP_ONE;
+    }
+
+    int getSurvivalWave() const { return survivalWave; }
 
     int getTeamInvasionTicks(int teamId) const {
         if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active) return 0;
         return teamOffensives[teamId].ticksRemaining;
     }
+    int getTeamInvasionDir(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active) return 0;
+        return teamOffensives[teamId].dir;
+    }
+    int getTeamInvasionNation(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active) return 0;
+        return teamOffensives[teamId].nationId;
+    }
+    int getTeamInvasionAnchorX(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active || teamOffensives[teamId].anchorIdx < 0) return -1;
+        return teamOffensives[teamId].anchorIdx % width;
+    }
+    int getTeamInvasionAnchorY(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active || teamOffensives[teamId].anchorIdx < 0) return -1;
+        return teamOffensives[teamId].anchorIdx / width;
+    }
+    int getTeamInvasionTargetX(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active) return -1;
+        return teamOffensives[teamId].targetX;
+    }
+    int getTeamInvasionTargetY(int teamId) const {
+        if (teamId <= 0 || teamId >= teamOffensives.size() || !teamOffensives[teamId].active) return -1;
+        return teamOffensives[teamId].targetY;
+    }
+    int32_t* getQueuedOrdersPtr() { return queuedOrdersExportBuf.rawData(); }
+    int getQueuedOrderCount() const { return queuedOrdersExportBuf.size() / 6; }
 
     void computeCityCandidatesForTeam(int teamId) {
         cityCandBuf.clear();
