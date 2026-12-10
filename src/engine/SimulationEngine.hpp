@@ -31,12 +31,7 @@ static constexpr uint8_t SLEEP_STABLE_TICKS = 4;
 static constexpr int COST_DISPATCH_LOW  = 5;
 static constexpr int COST_DISPATCH_MED  = 12;
 static constexpr int COST_DISPATCH_HIGH = 25;
-static constexpr int COST_BUILD_ROAD    = 15;
-static constexpr int COST_FORTIFY       = 30;
-static constexpr int COST_BUILD_AA      = 45;
 static constexpr int COST_FOUND_CITY    = 60;
-static constexpr int COST_SCORCH        = 20;
-static constexpr int COST_INVASION      = 35;
 static constexpr int MAX_UPGRADE_LEVEL  = 5;
 
 enum Direction : int {
@@ -217,7 +212,7 @@ struct Cell {
             uint8_t beachheadTimer;
             uint8_t scorchTimer;
             uint8_t elevation;
-            uint8_t pad[1];
+            uint8_t fortifyTimer;
         } col;
         struct {
             int32_t strengthFP[4];
@@ -281,7 +276,7 @@ struct Cell {
         col.beachheadTimer = 0;
         col.scorchTimer = 0;
         col.elevation = 128;
-        col.pad[0] = 0;
+        col.fortifyTimer = 0;
     }
 
     inline void clearTransitData() {
@@ -476,9 +471,22 @@ struct QueuedTacticalOrder {
 struct ActionEvent {
     int32_t seq;
     int32_t teamId;
-    int32_t kind; // 1=Envio, 2=Invasion, 3=Unidad, 4=Ciudad fundada, 5=Ciudad capturada, 6=Camino, 7=Mejora
+    int32_t kind; // 1=Envio, 2=Invasion, 3=Unidad, 4=Ciudad fundada, 5=Ciudad capturada, 6=Camino, 7=Mejora, 8=Tanque, 9=Colapso, 10=Rescate
     int32_t x;
     int32_t y;
+};
+
+struct HangarSlot {
+    uint8_t active;
+    uint8_t unitType;
+    uint16_t teamId;
+    int cityIdx;
+    int originX;
+    int originY;
+    int targetX;
+    int targetY;
+    int32_t payloadTroopsFP;
+    HangarSlot() : active(0), unitType(0), teamId(0), cityIdx(-1), originX(0), originY(0), targetX(-1), targetY(-1), payloadTroopsFP(0) {}
 };
 
 struct NeighborList {
@@ -511,6 +519,8 @@ private:
     int gameMode;
     int campaignLevel;
     int campaignStatus;
+    int tutorialPhase;
+    int tutorialPauseReq;
     int playerTeamId;
     int playerUpgrades[6];
     uint32_t survivalSeed;
@@ -608,7 +618,18 @@ private:
     Core::DynamicArray<uint8_t> teamPostures; // 0 = Consolidar, 1 = Expandir
     Core::DynamicArray<uint8_t> teamTankResearched;
     Core::DynamicArray<int> teamTankCooldown;
+    Core::DynamicArray<int32_t> teamCohesionFP;
+    Core::DynamicArray<int> teamCollapseTicks;
+    Core::DynamicArray<int> teamBreakthroughTicks;
+    Core::DynamicArray<int> teamRescueCooldown;
+    Core::DynamicArray<int> teamDemobCooldown;
+    Core::DynamicArray<int> teamReqCooldown;
+    Core::DynamicArray<int> teamSupplyCap;
     Core::DynamicArray<int> teamActionCooldowns;
+    int playerHangarLevel;
+    bool playerAutoCity;
+    Core::DynamicArray<HangarSlot> cityHangars;
+    Core::DynamicArray<int32_t> hangarExportBuf;
     Core::CircularQueue<QueuedTacticalOrder> tacticalOrderQueue;
     Core::DynamicArray<int32_t> queuedOrdersExportBuf;
     ActionEvent actionEventRing[16];
@@ -1105,12 +1126,29 @@ private:
 
         if (hotTeam[cIdx] != u.teamId) {
             uint16_t enemyTeam = hotTeam[cIdx];
-            addIntent(u.x, u.y, Impulse(u.teamId, trailStrength, DIR_UP, 1, trailTroops));
-            if (enemyTeam != 0) {
-                int32_t attrit = hotTroopsFP[cIdx] >> 2;
-                if (terr == TERRAIN_F) attrit += FP_ONE * 2;
-                else if (attrit < (FP_ONE >> 1)) attrit = FP_ONE >> 1;
-                u.troopsFP -= attrit;
+            if (enemyTeam != 0 && terr == TERRAIN_F && currentGrid[cIdx].col.disorgTimer == 0) {
+                // Bastion activo debilita fuertemente al tanque y se consume en el choque
+                u.troopsFP -= (FP_ONE * 5);
+                u.moveDelay = 3;
+                Cell& fCell = ensureDirty(cIdx);
+                fCell.terrain = TERRAIN_H;
+                fCell.col.fortifyTimer = 0;
+                fCell.col.disorgTimer = 14;
+                topologyDirty = true;
+                if (u.troopsFP >= FP_ONE * 2) {
+                    // Si el tanque sobrevive y rompe el bastion, activa Inercia de Ruptura
+                    if (u.teamId < teamBreakthroughTicks.size()) teamBreakthroughTicks[u.teamId] = 25;
+                    damageTeamCohesion(enemyTeam, FP_ONE * 12, u.x, u.y);
+                    addIntent(u.x, u.y, Impulse(u.teamId, trailStrength, DIR_UP, 1, trailTroops));
+                }
+            } else {
+                addIntent(u.x, u.y, Impulse(u.teamId, trailStrength, DIR_UP, 1, trailTroops));
+                if (enemyTeam != 0) {
+                    int32_t attrit = hotTroopsFP[cIdx] >> 2;
+                    if (terr == TERRAIN_F) attrit += FP_ONE * 2;
+                    else if (attrit < (FP_ONE >> 1)) attrit = FP_ONE >> 1;
+                    u.troopsFP -= attrit;
+                }
             }
         }
         for (int d = 0; d < 4; ++d) {
@@ -1170,14 +1208,57 @@ private:
             }
         }
 
+        int fortCounts[33];
+        for (int k = 0; k < 33; ++k) fortCounts[k] = 0;
+        if (gameMode != MODE_SANDBOX) {
+            int totalCells = width * height;
+            for (int i = 0; i < totalCells; ++i) {
+                if (hotTerrain[i] == TERRAIN_F && hotTeam[i] > 0 && hotTeam[i] < 33) {
+                    ++fortCounts[hotTeam[i]];
+                }
+            }
+        }
+        int totalPlayerUpg = playerHangarLevel;
+        for (int u = 0; u < 6; ++u) totalPlayerUpg += playerUpgrades[u];
+        int hangarUsed = 0;
+        for (int hIdx = 0; hIdx < cityHangars.size(); ++hIdx) {
+            if (cityHangars[hIdx].active && cityHangars[hIdx].teamId == static_cast<uint16_t>(playerTeamId)) ++hangarUsed;
+        }
+
         for (int t = 1; t < tCount; ++t) {
             if (!teamConfigs[t].active) { teamIncomeFP[t] = 0; continue; }
             int fertile = teamFertileCells[t];
             int stdCells = teamAreas[t] - fertile - teamCityCounts[t];
             if (stdCells < 0) stdCells = 0;
-            int32_t netInc = stdCells * 18 + fertile * 96 + teamProductiveCities[t] * 720;
+            int32_t grossInc = stdCells * 16 + fertile * 88 + teamProductiveCities[t] * 640;
             if (gameMode == MODE_CAMPAIGN && t == playerTeamId) {
-                netInc = static_cast<int32_t>((static_cast<int64_t>(netInc) * 1126) >> FP_SHIFT);
+                grossInc = static_cast<int32_t>((static_cast<int64_t>(grossInc) * 1126) >> FP_SHIFT);
+            }
+            int32_t upkeep = 0;
+            int capUnits = 350 + teamProductiveCities[t] * 150 + ((t == playerTeamId) ? totalPlayerUpg * 120 : 120);
+            if (t < teamSupplyCap.size()) teamSupplyCap[t] = capUnits;
+            if (gameMode != MODE_SANDBOX) {
+                int64_t totalTroops = teamTroopsFP[t] >> FP_SHIFT;
+                int64_t freeTroops = 90 + static_cast<int64_t>(teamAreas[t]) * 4 + static_cast<int64_t>(teamProductiveCities[t]) * 140;
+                int64_t billable = totalTroops > freeTroops ? (totalTroops - freeTroops) : 0;
+                int32_t troopUpkeep = static_cast<int32_t>(billable * 4);
+                int32_t fortUpkeep = (t < 33 ? fortCounts[t] : 0) * 18;
+                int32_t hangarUpkeep = (t == playerTeamId) ? (hangarUsed * 45) : 0;
+                upkeep = troopUpkeep + fortUpkeep + hangarUpkeep;
+                if (t < teamPostures.size() && teamPostures[t] == 0) {
+                    upkeep = (upkeep * 358) >> FP_SHIFT; // -65% mantenimiento al Consolidar
+                }
+            }
+            int32_t netInc = grossInc - upkeep;
+            int64_t capFP = static_cast<int64_t>(capUnits) << FP_SHIFT;
+            if (gameMode != MODE_SANDBOX && teamTreasuryFP[t] > capFP) {
+                if (teamTreasuryFP[t] > (capFP << 1)) {
+                    if (netInc > 0) netInc = (netInc * 154) >> FP_SHIFT;
+                    int64_t excess = teamTreasuryFP[t] - (capFP << 1);
+                    netInc -= static_cast<int32_t>(excess >> 9);
+                } else if (netInc > 0) {
+                    netInc >>= 1;
+                }
             }
             teamIncomeFP[t] = netInc;
             if (addToTreasury) {
@@ -1304,6 +1385,13 @@ private:
             teamPostures.pushBack(1);
             teamTankResearched.pushBack(0);
             teamTankCooldown.pushBack(0);
+            teamCohesionFP.pushBack(FP_ONE * 100);
+            teamCollapseTicks.pushBack(0);
+            teamBreakthroughTicks.pushBack(0);
+            teamRescueCooldown.pushBack(0);
+            teamDemobCooldown.pushBack(0);
+            teamReqCooldown.pushBack(0);
+            teamSupplyCap.pushBack(350);
             for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0);
             if (id > 0) assignDefaultTeamColor(id);
         }
@@ -1756,6 +1844,9 @@ private:
                             int32_t sizeMult = 666 + (920 * 48) / (sizeCount + 48);
                             int32_t xpMult = getTeamXpMultFP(team);
                             atkMult = static_cast<int32_t>((static_cast<int64_t>(sizeMult) * xpMult) >> FP_SHIFT);
+                            if (team < teamBreakthroughTicks.size() && teamBreakthroughTicks[team] > 0) {
+                                atkMult = static_cast<int32_t>((static_cast<int64_t>(atkMult) * 1331) >> FP_SHIFT);
+                            }
                         }
                         nationAttackMultFP.pushBack(atkMult);
                         nationDefenseMultFP.pushBack(FP_ONE + localCities * 96);
@@ -1989,6 +2080,9 @@ private:
 
         if (defNationId > 0 && defNationId < nationDefenseMultFP.size()) regionalSum = (regionalSum * nationDefenseMultFP[defNationId]) >> FP_SHIFT;
         regionalSum = (regionalSum * getConfigSafe(defTeam).defenseMultFP) >> FP_SHIFT;
+        if (gameMode != MODE_SANDBOX && defTeam < teamCollapseTicks.size() && teamCollapseTicks[defTeam] > 0) {
+            regionalSum = (regionalSum * 614) >> FP_SHIFT; // -40% defensa en Colapso Sistemico
+        }
         if (regionalSum <= 0) regionalSum = FP_ONE;
 
         defCacheStamp[tIdx] = curDefCacheStamp;
@@ -2060,6 +2154,26 @@ private:
         return tau;
     }
 
+    void damageTeamCohesion(uint16_t team, int32_t lossFP, int evX, int evY) {
+        if (gameMode == MODE_SANDBOX || team == 0 || team >= teamCohesionFP.size() || lossFP <= 0) return;
+        int32_t nextC = teamCohesionFP[team] - lossFP;
+        if (nextC < 0) nextC = 0;
+        teamCohesionFP[team] = nextC;
+        if (nextC < (FP_ONE * 25) && team < teamCollapseTicks.size() && teamCollapseTicks[team] == 0) {
+            teamCollapseTicks[team] = 100;
+            int total = width * height;
+            for (int i = 0; i < total; ++i) {
+                if (hotTeam[i] == team && currentGrid[i].col.borderDist <= 1) {
+                    Cell& dCell = ensureDirty(i);
+                    dCell.col.entrenchTicks = 0;
+                    if (dCell.col.disorgTimer < 25) dCell.col.disorgTimer = 25;
+                    markActiveNext(i);
+                }
+            }
+            pushActionEvent(team, 9, evX, evY);
+        }
+    }
+
     void triggerProvincialCollapse(int cityX, int cityY, uint16_t fallenTeam) {
         int rad = rules.cityCollapseRadius;
         int minX = cityX - rad; if (minX < 0) minX = 0;
@@ -2083,33 +2197,6 @@ private:
         }
     }
 
-    void applyBombDetonation(int cx, int cy, bool upgraded) {
-        int coreRad = 2, outerRad = upgraded ? 4 : 2;
-        int minX = cx - outerRad; if (minX < 0) minX = 0;
-        int maxX = cx + outerRad; if (maxX >= width) maxX = width - 1;
-        int minY = cy - outerRad; if (minY < 0) minY = 0;
-        int maxY = cy + outerRad; if (maxY >= height) maxY = height - 1;
-        for (int y = minY; y <= maxY; ++y) {
-            int dy = absInt(y - cy);
-            int rowBase = y * width;
-            for (int x = minX; x <= maxX; ++x) {
-                int dist = dy + absInt(x - cx);
-                if (dist > outerRad) continue;
-                int idx = rowBase + x;
-                Cell& dCell = ensureDirty(idx);
-                if (dist <= coreRad) {
-                    if (upgraded) { dCell.terrain = TERRAIN_T; dCell.clearTransitData(); }
-                    else { dCell.terrain = TERRAIN_H; dCell.clearColonizedData(); dCell.growthFactor = 24; }
-                } else if (dCell.isColonizableTerrain(rules)) {
-                    dCell.growthFactor = 28; dCell.col.disorgTimer = 15; dCell.col.entrenchTicks = 0;
-                    dCell.col.localTroopsFP = (dCell.col.localTroopsFP >> 1) < FP_ONE ? FP_ONE : (dCell.col.localTroopsFP >> 1);
-                }
-                markCellAndRadius2Active(idx);
-            }
-        }
-        topologyDirty = true;
-    }
-
     void processCityProductions() {
         for (int i = 0; i < cityProductions.size(); ++i) {
             CityProductionSlot& p = cityProductions[i];
@@ -2122,16 +2209,29 @@ private:
             --p.ticksRemaining;
 
             if (p.ticksRemaining <= 0) {
-                MobileUnit u;
-                u.teamId = p.teamId; u.type = p.unitType; u.active = 1;
-                u.troopsFP = p.payloadTroopsFP;
-                u.siegeAmmo = (p.unitType == UNIT_ARTILLERY) ? 36 : 0;
+                if (p.targetX < 0) {
+                    HangarSlot hs;
+                    hs.active = 1; hs.unitType = p.unitType; hs.teamId = p.teamId;
+                    hs.cityIdx = p.cellIdx; hs.originX = cx; hs.originY = cy;
+                    hs.targetX = -1; hs.targetY = -1; hs.payloadTroopsFP = p.payloadTroopsFP;
+                    bool stored = false;
+                    for (int hIdx = 0; hIdx < cityHangars.size(); ++hIdx) {
+                        if (!cityHangars[hIdx].active) { cityHangars[hIdx] = hs; stored = true; break; }
+                    }
+                    if (!stored) cityHangars.pushBack(hs);
+                    pushActionEvent(p.teamId, 3, cx, cy);
+                } else {
+                    MobileUnit u;
+                    u.teamId = p.teamId; u.type = p.unitType; u.active = 1;
+                    u.troopsFP = p.payloadTroopsFP;
+                    u.siegeAmmo = (p.unitType == UNIT_ARTILLERY) ? 36 : 0;
 
-                bool isAir = (p.unitType == UNIT_PLANE || p.unitType == UNIT_BOMB || p.unitType == UNIT_BOMB_PLUS);
-                if (isAir) u.initAirPath(cx, cy, p.targetX, p.targetY);
-                else computeGroundPath(cx, cy, p.targetX, p.targetY, u);
-                spawnMobileUnit(u);
-                pushActionEvent(p.teamId, 3, cx, cy);
+                    bool isAir = (p.unitType == UNIT_PLANE || p.unitType == UNIT_BOMB || p.unitType == UNIT_BOMB_PLUS);
+                    if (isAir) u.initAirPath(cx, cy, p.targetX, p.targetY);
+                    else computeGroundPath(cx, cy, p.targetX, p.targetY, u);
+                    spawnMobileUnit(u);
+                    pushActionEvent(p.teamId, 3, cx, cy);
+                }
             }
         }
     }
@@ -2173,9 +2273,7 @@ private:
                 for (int step = 0; step < 2 && u.active; ++step) {
                     if (tryInterceptAirUnit(u)) break;
                     if (!u.stepBresenham()) {
-                        if (u.type == UNIT_BOMB) applyBombDetonation(u.x, u.y, false);
-                        else if (u.type == UNIT_BOMB_PLUS) applyBombDetonation(u.x, u.y, true);
-                        else if (u.type == UNIT_PLANE) {
+                        if (u.type == UNIT_PLANE) {
                             destroyEnemyArtilleryNear(u.x, u.y, u.teamId);
                             if (rules.terrain[hotTerrain[index(u.x, u.y)]].isColonizable != 0) {
                                 applyBeachheadAssault(u.x, u.y, u.teamId, u.troopsFP, u.type, -1, -1);
@@ -2199,16 +2297,6 @@ private:
             }
 
             if (u.moveDelay > 0) { --u.moveDelay; continue; }
-
-            if (u.type == UNIT_ENGINEER) {
-                int cIdx = index(u.x, u.y);
-                if (hotTerrain[cIdx] == TERRAIN_J) {
-                    Cell& dCell = ensureDirty(cIdx); dCell.terrain = TERRAIN_T; dCell.clearTransitData(); topologyDirty = true;
-                } else if (rules.terrain[hotTerrain[cIdx]].isColonizable != 0 && currentGrid[cIdx].growthFactor < GROWTH_BASE) {
-                    ensureDirty(cIdx).growthFactor = GROWTH_BASE;
-                    markCellAndRadius2Active(cIdx);
-                }
-            }
 
             if (u.type == UNIT_ARTILLERY) {
                 int curAIdx = index(u.x, u.y);
@@ -2263,6 +2351,13 @@ private:
                     if (fired) {
                         if (u.siegeAmmo == 36 || (u.siegeAmmo % 4) == 0) pushActionEvent(u.teamId, 3, u.targetX, u.targetY);
                         --u.siegeAmmo; u.moveDelay = 2;
+                        if (u.siegeAmmo == 0) u.active = 0;
+                    } else {
+                        int tgtIdx = index(u.targetX, u.targetY);
+                        bool targetFriendly = inBounds(u.targetX, u.targetY) && hotTeam[tgtIdx] == u.teamId;
+                        int drain = targetFriendly ? 4 : 1;
+                        u.siegeAmmo = (u.siegeAmmo > drain) ? static_cast<uint8_t>(u.siegeAmmo - drain) : 0;
+                        u.moveDelay = targetFriendly ? 2 : 4;
                         if (u.siegeAmmo == 0) u.active = 0;
                     }
                     // Mantener emplazamiento seguro dentro del alcance de tiro
@@ -2504,8 +2599,34 @@ private:
         return true;
     }
 
+    void processPlayerAutoCity() {
+        if (gameMode == MODE_SANDBOX || campaignStatus != CAMP_PLAYING || !playerAutoCity) return;
+        if ((currentTick & 7) != 0) return;
+        if (!tacticalOrderQueue.isEmpty()) return;
+        uint16_t pTeam = static_cast<uint16_t>(playerTeamId);
+        if (!isActionReady(pTeam, 4)) return;
+        if (teamTreasuryFP[pTeam] < (FP_ONE * 150)) return;
+        computeCityCandidatesForTeam(playerTeamId);
+        int candCount = cityCandBuf.size() / 2;
+        if (candCount <= 0) return;
+        uint32_t h = static_cast<uint32_t>(currentTick) * 2654435761u
+                   ^ (survivalSeed * 2246822519u)
+                   ^ (static_cast<uint32_t>(totalCities) * 3266489917u)
+                   ^ static_cast<uint32_t>(candCount);
+        h ^= h >> 15; h *= 0x85ebca6bu; h ^= h >> 13;
+        int pick = static_cast<int>(h % static_cast<uint32_t>(candCount));
+        cmdFoundCityAt(cityCandBuf[pick * 2], cityCandBuf[pick * 2 + 1], playerTeamId);
+    }
+
     void executeSingleTick(bool recordUndo) {
         if (topologyDirty) computeTopologyAndTelemetry((currentTick & 7) == 0);
+        processPlayerAutoCity();
+        for (int hIdx = 0; hIdx < cityHangars.size(); ++hIdx) {
+            HangarSlot& hs = cityHangars[hIdx];
+            if (hs.active && (hs.cityIdx < 0 || hs.cityIdx >= width * height || hotTerrain[hs.cityIdx] != TERRAIN_C || hotTeam[hs.cityIdx] != hs.teamId)) {
+                hs.active = 0;
+            }
+        }
 
         nextStamp16(dirtyStamp, curDirtyStamp);       dirtyIndices.clear();
         nextStamp16(intentStamp, curIntentStamp);     touchedIntents.clear(); intentPoolUsed = 0;
@@ -2528,12 +2649,33 @@ private:
         for (int i = 0; i < teamTankCooldown.size(); ++i) {
             if (teamTankCooldown[i] > 0) --teamTankCooldown[i];
         }
+        for (int t = 1; t < teamCollapseTicks.size(); ++t) {
+            if (teamBreakthroughTicks[t] > 0) --teamBreakthroughTicks[t];
+            if (teamRescueCooldown[t] > 0) --teamRescueCooldown[t];
+            if (t < teamDemobCooldown.size() && teamDemobCooldown[t] > 0) --teamDemobCooldown[t];
+            if (t < teamReqCooldown.size() && teamReqCooldown[t] > 0) --teamReqCooldown[t];
+            if (teamCollapseTicks[t] > 0) {
+                --teamCollapseTicks[t];
+                if (teamCollapseTicks[t] == 0 && teamCohesionFP[t] < (FP_ONE * 40)) {
+                    teamCohesionFP[t] = FP_ONE * 40;
+                }
+            } else if (gameMode != MODE_SANDBOX && teamConfigs[t].active && teamAreas[t] > 0) {
+                int blockedCities = teamCityCounts[t] - teamProductiveCities[t];
+                if (blockedCities > 0) {
+                    damageTeamCohesion(static_cast<uint16_t>(t), blockedCities * 180, width >> 1, height >> 1);
+                } else if (teamCohesionFP[t] < (FP_ONE * 100)) {
+                    teamCohesionFP[t] += 128;
+                    if (teamCohesionFP[t] > (FP_ONE * 100)) teamCohesionFP[t] = FP_ONE * 100;
+                }
+            }
+        }
         for (int t = 1; t < teamOffensives.size(); ++t) {
             if (teamOffensives[t].active) {
                 if (teamOffensives[t].ticksRemaining > 1) --teamOffensives[t].ticksRemaining;
                 else { teamOffensives[t].ticksRemaining = 0; teamOffensives[t].active = false; }
             }
         }
+        runTutorialScript();
         if (gameMode == MODE_SURVIVAL && campaignStatus == CAMP_PLAYING && currentTick > 0 && (currentTick % 120) == 0) {
             ++survivalWave;
             uint32_t s = survivalSeed ^ static_cast<uint32_t>(currentTick * 2654435761u);
@@ -2730,8 +2872,20 @@ private:
 
                 bool doMorph = isDeepInterior ? runMorphDeep : runMorphNear;
 
+                if (c.terrain == TERRAIN_F && c.col.fortifyTimer > 0) {
+                    uint8_t nextFt = static_cast<uint8_t>(c.col.fortifyTimer - 1);
+                    Cell& fCell = ensureDirty(idx);
+                    fCell.col.fortifyTimer = nextFt;
+                    if (nextFt == 0) {
+                        fCell.terrain = TERRAIN_H;
+                        topologyDirty = true;
+                    }
+                    stayActive = true;
+                }
+                bool teamCollapsed = (gameMode != MODE_SANDBOX && myTeam < teamCollapseTicks.size() && teamCollapseTicks[myTeam] > 0);
+                bool pauseDeficitRegen = consolidating && (myTeam < teamIncomeFP.size() && teamIncomeFP[myTeam] < 0) && (curTroops >= FP_ONE * 2);
                 if (cfg.organicExpansion) {
-                    if (cfg.troopRegenFP > 0 && !disconnectedFromCities && c.col.disorgTimer == 0) {
+                    if (cfg.troopRegenFP > 0 && !disconnectedFromCities && c.col.disorgTimer == 0 && !teamCollapsed && !pauseDeficitRegen) {
                         int32_t diffToEq = effEqFP - curTroops;
                         if (diffToEq > 0) {
                             if (!(invading && c.col.borderDist > 0)) {
@@ -3141,10 +3295,12 @@ private:
                             xpGain += FP_ONE * 6;
                             dCell.col.cityCollapseTimer = 0;
                             triggerProvincialCollapse(tx, ty, defTeam);
+                            damageTeamCohesion(defTeam, FP_ONE * 28, tx, ty);
                             notifyRearAlert(defTeam, tx, ty);
                             pushActionEvent(winner.teamId, 5, tx, ty);
                         } else if (capturedRear) {
                             xpGain += FP_ONE;
+                            damageTeamCohesion(defTeam, FP_ONE * 4, tx, ty);
                             notifyRearAlert(defTeam, tx, ty);
                             for (int k = 0; k < 12; ++k) {
                                 int rx = tx + DX2[k], ry = ty + DY2[k];
@@ -3159,6 +3315,7 @@ private:
                                 }
                             }
                         }
+                        damageTeamCohesion(defTeam, FP_ONE >> 1, tx, ty);
                         addTeamExperience(winner.teamId, xpGain);
                         // Supresion en cadena por ruptura sobre vecinos enemigos adyacentes
                         for (int rd = 0; rd < 4; ++rd) {
@@ -3282,13 +3439,18 @@ private:
         teamTroopsFP.clear(); teamNationCounts.clear(); teamCityCounts.clear();
         teamProductiveCities.clear(); teamTreasuryFP.clear(); teamIncomeFP.clear();
         teamOffensives.clear(); teamExperienceFP.clear(); teamRearAlerts.clear(); teamPostures.clear();
-        teamTankResearched.clear(); teamTankCooldown.clear(); teamActionCooldowns.clear();
+        teamTankResearched.clear(); teamTankCooldown.clear();
+        teamCohesionFP.clear(); teamCollapseTicks.clear(); teamBreakthroughTicks.clear();
+        teamRescueCooldown.clear(); teamDemobCooldown.clear(); teamReqCooldown.clear(); teamSupplyCap.clear(); teamActionCooldowns.clear();
+        cityHangars.clear(); hangarExportBuf.clear();
 
         teamConfigs.pushBack(TeamConfig()); teamAreas.pushBack(0); teamFertileCells.pushBack(0);
         teamTroopsFP.pushBack(0); teamNationCounts.pushBack(0); teamCityCounts.pushBack(0);
         teamProductiveCities.pushBack(0); teamTreasuryFP.pushBack(0); teamIncomeFP.pushBack(0);
         teamOffensives.pushBack(OffensiveOrder()); teamExperienceFP.pushBack(0); teamRearAlerts.pushBack(RearAlert());
         teamPostures.pushBack(1); teamTankResearched.pushBack(0); teamTankCooldown.pushBack(0);
+        teamCohesionFP.pushBack(FP_ONE * 100); teamCollapseTicks.pushBack(0); teamBreakthroughTicks.pushBack(0);
+        teamRescueCooldown.pushBack(0); teamDemobCooldown.pushBack(0); teamReqCooldown.pushBack(0); teamSupplyCap.pushBack(350);
         for (int ci = 0; ci < 6; ++ci) teamActionCooldowns.pushBack(0);
 
         for (uint16_t t = 1; t <= 3; ++t) {
@@ -3345,13 +3507,14 @@ public:
         : width(0), height(0), chunkW(0), chunkH(0), bitWordCount(0),
           currentTick(0), totalNations(0), totalCities(0),
           renderVersion(1), topologyDirty(true), softTopologyDirty(false), chunksDirty(true),
-          gameMode(MODE_SANDBOX), campaignLevel(1), campaignStatus(CAMP_PLAYING), playerTeamId(1), survivalSeed(1337), survivalWave(0),
+          gameMode(MODE_SANDBOX), campaignLevel(1), campaignStatus(CAMP_PLAYING), tutorialPhase(0), tutorialPauseReq(0), playerTeamId(1), survivalSeed(1337), survivalWave(0),
           activeCellCount(0), nextActiveCellCount(0), intentPoolUsed(0),
           curIntentStamp(1), curDefCacheStamp(1), curVisDirtyStamp(1),
           curFlowStamp(1), curReserveStamp(1), reusableQueue(256), subBfsQueue(64),
           curAuxStamp(1), curDirtyStamp(1), tacticalOrderQueue(8),
           actionEventSeq(0), actionEventCount(0), playerOrderQueue(64) {
         for (int i = 0; i < 6; ++i) playerUpgrades[i] = 0;
+        playerHangarLevel = 0; playerAutoCity = false;
         survivalSeed = 1337u; survivalWave = 0;
         invGrowthLUT[0] = static_cast<uint32_t>(GROWTH_BASE << 10);
         for (int g = 1; g < 256; ++g) invGrowthLUT[g] = static_cast<uint32_t>((GROWTH_BASE << 10) / g);
@@ -3417,6 +3580,8 @@ public:
 
     void loadSandbox(int w, int h) {
         gameMode = MODE_SANDBOX;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
         rules.cityMinNationArea = 40; rules.cityMinGroupCells = 4;
         initGrid(w, h, false);
         for (int y = 0; y < height; ++y) {
@@ -3457,6 +3622,8 @@ public:
         gameMode = MODE_CAMPAIGN;
         campaignLevel = level;
         campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
         playerTeamId = 1;
 
         rules.cityMinNationArea = 16;
@@ -3562,6 +3729,26 @@ public:
         mobileUnits.clear();
         cityProductions.clear();
         playerOrderQueue.clear();
+        tacticalOrderQueue.clear();
+        queuedOrdersExportBuf.clear();
+        actionEventCount = 0;
+        resetPlayerUpgrades();
+        for (int t = 1; t < teamConfigs.size(); ++t) {
+            if (t < teamOffensives.size()) teamOffensives[t] = OffensiveOrder();
+            if (t < teamExperienceFP.size()) teamExperienceFP[t] = 0;
+            if (t < teamRearAlerts.size()) teamRearAlerts[t] = RearAlert();
+            if (t < teamPostures.size()) teamPostures[t] = (t == playerTeamId) ? 0 : 1;
+            if (t < teamTankResearched.size()) teamTankResearched[t] = 0;
+            if (t < teamTankCooldown.size()) teamTankCooldown[t] = 0;
+            if (t < teamCohesionFP.size()) teamCohesionFP[t] = FP_ONE * 100;
+            if (t < teamCollapseTicks.size()) teamCollapseTicks[t] = 0;
+            if (t < teamBreakthroughTicks.size()) teamBreakthroughTicks[t] = 0;
+            if (t < teamRescueCooldown.size()) teamRescueCooldown[t] = 0;
+            if (t < teamDemobCooldown.size()) teamDemobCooldown[t] = 0;
+            if (t < teamReqCooldown.size()) teamReqCooldown[t] = 0;
+        }
+        cityHangars.clear(); hangarExportBuf.clear();
+        for (int ci = 0; ci < teamActionCooldowns.size(); ++ci) teamActionCooldowns[ci] = 0;
 
         rules.cityMinNationArea = 16;
         rules.cityMinGroupCells = 3;
@@ -3628,6 +3815,8 @@ public:
         gameMode = MODE_SURVIVAL;
         campaignLevel = 0;
         campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
         playerTeamId = 1;
         survivalSeed = seed == 0 ? 1337u : seed;
         survivalWave = 0;
@@ -3644,6 +3833,7 @@ public:
             teamConfigs[t].troopRegenFP = 384;
             teamTreasuryFP[t] = FP_ONE * 70;
         }
+        resetPlayerUpgrades();
         teamConfigs[1].isAI = false; teamConfigs[1].autoCityFounding = false;
         applyPlayerUpgradesToTeam(1);
         teamPostures[1] = 0;
@@ -3820,11 +4010,14 @@ public:
 
         int supplyCost = (level == 0) ? COST_DISPATCH_LOW : (level == 1 ? COST_DISPATCH_MED : COST_DISPATCH_HIGH);
         bool cdOk = isActionReady(team, 0);
+        bool allowOverpay = allowQueue;
         int effCost = cdOk ? supplyCost : (supplyCost * 2);
-        bool treasOk = (gameMode == MODE_SANDBOX) || (teamTreasuryFP[team] >= (static_cast<int64_t>(effCost) << FP_SHIFT));
+        bool canPayNow = (gameMode == MODE_SANDBOX) ||
+                         (cdOk ? (teamTreasuryFP[team] >= (static_cast<int64_t>(supplyCost) << FP_SHIFT))
+                               : (allowOverpay && teamTreasuryFP[team] >= (static_cast<int64_t>(effCost) << FP_SHIFT)));
         bool surplusOk = (gameMode == MODE_SANDBOX) || (computeLocalSurplusFP(ox, oy, team, cfg.supplyRadius + 1) >= getRequiredDispatchSurplusFP(level));
 
-        if (!treasOk || !surplusOk) {
+        if (!canPayNow || !surplusOk) {
             if (allowQueue && gameMode != MODE_SANDBOX && team == static_cast<uint16_t>(playerTeamId) && tacticalOrderQueue.size() < 3) {
                 tacticalOrderQueue.enqueue(QueuedTacticalOrder(1, static_cast<uint8_t>(level < 0 ? 0 : (level > 2 ? 2 : level)), ox, oy, tx, ty));
                 rebuildQueuedOrdersExport();
@@ -3854,21 +4047,6 @@ public:
     int cmdDispatchDirected(int ox, int oy, int tx, int ty, int level, bool allowQueue = false) {
         int r = cmdDispatchDirectedInternal(ox, oy, tx, ty, level, allowQueue);
         return r < 0 ? 0 : r;
-    }
-
-    bool cmdBuildRoad(int x, int y, int teamId) {
-        if (!inBounds(x, y)) return false;
-        int idx = index(x, y);
-        if (hotTerrain[idx] != TERRAIN_N) return false;
-        if (!isActionReady(static_cast<uint16_t>(teamId), 3)) return false;
-        if (!spendTreasury(static_cast<uint16_t>(teamId), COST_BUILD_ROAD)) return false;
-        triggerActionCooldown(static_cast<uint16_t>(teamId), 3);
-        currentGrid[idx].terrain = TERRAIN_T;
-        currentGrid[idx].clearTransitData();
-        syncHotCell(idx);
-        pushActionEvent(static_cast<uint16_t>(teamId), 6, x, y);
-        topologyDirty = true; updateCellVisual(idx); rebuildActiveSet(); ++renderVersion;
-        return true;
     }
 
     int getRoadLineCost(int x0, int y0, int x1, int y1) const {
@@ -3917,115 +4095,6 @@ public:
         return true;
     }
 
-    bool cmdFortifyCell(int x, int y, int teamId) {
-        if (!inBounds(x, y)) return false;
-        uint16_t uTeam = static_cast<uint16_t>(teamId);
-        if (!isActionReady(uTeam, 2)) return false;
-        int idx = index(x, y);
-        uint16_t clickedTeam = hotTeam[idx];
-
-        // Clic en nacion enemiga: fortificar toda la frontera compartida con esa nacion
-        if (clickedTeam != 0 && clickedTeam != uTeam && hotNationId[idx] > 0) {
-            int targetNation = hotNationId[idx];
-            int fortified = 0;
-            for (int cy = 0; cy < chunkH; ++cy) {
-                int y0 = cy << CHUNK_SHIFT, y1 = y0 + CHUNK_SIZE; if (y1 > height) y1 = height;
-                int cRow = cy * chunkW;
-                for (int cx = 0; cx < chunkW; ++cx) {
-                    if (chunkOccupiedCount[cRow + cx] == 0) continue;
-                    int x0 = cx << CHUNK_SHIFT, x1 = x0 + CHUNK_SIZE; if (x1 > width) x1 = width;
-                    for (int yy = y0; yy < y1; ++yy) {
-                        for (int xx = x0; xx < x1; ++xx) {
-                            int cIdx = index(xx, yy);
-                            if (hotTeam[cIdx] != uTeam || hotTerrain[cIdx] != TERRAIN_H) continue;
-                            bool adjTarget = false;
-                            for (int d = 0; d < 4; ++d) {
-                                int nx = xx + DX[d], ny = yy + DY[d];
-                                if (inBounds(nx, ny) && hotNationId[index(nx, ny)] == targetNation) { adjTarget = true; break; }
-                            }
-                            if (adjTarget && spendTreasury(uTeam, COST_FORTIFY)) {
-                                currentGrid[cIdx].terrain = TERRAIN_F;
-                                syncHotCell(cIdx);
-                                wakeCellAndRadius2Current(cIdx);
-                                updateCellVisual(cIdx);
-                                for (int nd = 0; nd < 4; ++nd) {
-                                    int ax = xx + DX[nd], ay = yy + DY[nd];
-                                    if (inBounds(ax, ay)) updateCellVisual(index(ax, ay));
-                                }
-                                ++fortified;
-                            }
-                        }
-                    }
-                }
-            }
-            if (fortified > 0) { triggerActionCooldown(uTeam, 2); ++renderVersion; return true; }
-            return false;
-        }
-
-        if (hotTerrain[idx] != TERRAIN_H || clickedTeam != uTeam) return false;
-        if (!spendTreasury(uTeam, COST_FORTIFY)) return false;
-        currentGrid[idx].terrain = TERRAIN_F;
-        syncHotCell(idx);
-        wakeCellAndRadius2Current(idx);
-        triggerActionCooldown(uTeam, 2);
-        updateCellVisual(idx);
-        for (int nd = 0; nd < 4; ++nd) {
-            int ax = x + DX[nd], ay = y + DY[nd];
-            if (inBounds(ax, ay)) updateCellVisual(index(ax, ay));
-        }
-        ++renderVersion;
-        return true;
-    }
-
-    bool cmdBuildAA(int x, int y, int teamId) {
-        if (!inBounds(x, y)) return false;
-        int idx = index(x, y);
-        Cell& c = currentGrid[idx];
-        if (hotTeam[idx] != static_cast<uint16_t>(teamId) || c.col.structureType == STRUCT_AA) return false;
-        if (!spendTreasury(static_cast<uint16_t>(teamId), COST_BUILD_AA)) return false;
-        c.col.structureType = STRUCT_AA; c.col.structureCooldown = 0;
-        topologyDirty = true; updateCellVisual(idx); ++renderVersion;
-        return true;
-    }
-
-    bool cmdScorchedEarth(int x, int y, int teamId) {
-        if (!inBounds(x, y)) return false;
-        int idx = index(x, y);
-        if (hotTeam[idx] != static_cast<uint16_t>(teamId)) return false;
-        if (!isActionReady(static_cast<uint16_t>(teamId), 5)) return false;
-        if (!spendTreasury(static_cast<uint16_t>(teamId), COST_SCORCH)) return false;
-        triggerActionCooldown(static_cast<uint16_t>(teamId), 5);
-
-        // Negacion de area en cruz de 5 celdas durante 35 ticks
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                if (absInt(dx) + absInt(dy) > 1) continue;
-                int nx = x + dx, ny = y + dy;
-                if (!inBounds(nx, ny)) continue;
-                int nIdx = index(nx, ny);
-                if (rules.terrain[hotTerrain[nIdx]].isColonizable != 0 &&
-                    (hotTeam[nIdx] == static_cast<uint16_t>(teamId) || hotTeam[nIdx] == 0)) {
-                    Cell& c = currentGrid[nIdx];
-                    c.terrain = TERRAIN_H; c.clearColonizedData();
-                    c.growthFactor = 20; c.col.scorchTimer = 35;
-                    syncHotCell(nIdx);
-                    wakeActiveCurrent(nIdx);
-                    updateCellVisual(nIdx);
-                }
-            }
-        }
-        for (int k = 0; k < 12; ++k) {
-            int nx = x + DX2[k], ny = y + DY2[k]; if (!inBounds(nx, ny)) continue;
-            int nIdx = index(nx, ny);
-            if (hotTeam[nIdx] != 0 && hotTeam[nIdx] != static_cast<uint16_t>(teamId)) {
-                currentGrid[nIdx].col.disorgTimer = 15; currentGrid[nIdx].col.entrenchTicks = 0;
-                updateCellVisual(nIdx);
-            }
-        }
-        chunksDirty = true; topologyDirty = true; computeTopologyAndTelemetry(); rebuildActiveSet(); ++renderVersion;
-        return true;
-    }
-
     int cmdStartInvasionToInternal(int ox, int oy, int tx, int ty, bool allowQueue) {
         if (!inBounds(ox, oy) || !inBounds(tx, ty)) return 0;
         if (ox == tx && oy == ty) return 0;
@@ -4036,9 +4105,12 @@ public:
 
         int dynCost = computeInvasionCostForArea(nationSizes[nId]);
         bool cdOk = isActionReady(team, 1);
+        bool allowOverpay = allowQueue;
         int effCost = cdOk ? dynCost : (dynCost * 2);
-        bool treasOk = (gameMode == MODE_SANDBOX) || (teamTreasuryFP[team] >= (static_cast<int64_t>(effCost) << FP_SHIFT));
-        if (!treasOk) {
+        bool canPayNow = (gameMode == MODE_SANDBOX) ||
+                         (cdOk ? (teamTreasuryFP[team] >= (static_cast<int64_t>(dynCost) << FP_SHIFT))
+                               : (allowOverpay && teamTreasuryFP[team] >= (static_cast<int64_t>(effCost) << FP_SHIFT)));
+        if (!canPayNow) {
             if (allowQueue && gameMode != MODE_SANDBOX && team == static_cast<uint16_t>(playerTeamId) && tacticalOrderQueue.size() < 3) {
                 tacticalOrderQueue.enqueue(QueuedTacticalOrder(2, 0, ox, oy, tx, ty));
                 rebuildQueuedOrdersExport();
@@ -4068,14 +4140,6 @@ public:
     int cmdStartInvasionTo(int ox, int oy, int tx, int ty, bool allowQueue = false) {
         int r = cmdStartInvasionToInternal(ox, oy, tx, ty, allowQueue);
         return r < 0 ? 0 : r;
-    }
-
-    bool cmdStartInvasion(int x, int y, int dir) {
-        if (!inBounds(x, y) || dir < 0 || dir > 3) return false;
-        int tx = x + DX[dir] * 12, ty = y + DY[dir] * 12;
-        if (tx < 0) tx = 0; if (tx >= width) tx = width - 1;
-        if (ty < 0) ty = 0; if (ty >= height) ty = height - 1;
-        return cmdStartInvasionTo(x, y, tx, ty, false) == 1;
     }
 
     void cmdClearOrderQueue() {
@@ -4231,10 +4295,23 @@ public:
     }
 
     bool cmdQueueProduction(int cx, int cy, int unitType, int tx, int ty) {
-        if (!inBounds(cx, cy) || !inBounds(tx, ty)) return false;
+        bool toHangar = (tx < 0 && ty < 0);
+        if (!inBounds(cx, cy) || (!toHangar && !inBounds(tx, ty))) return false;
         int cIdx = index(cx, cy);
         uint16_t cTeam = hotTeam[cIdx];
         if (hotTerrain[cIdx] != TERRAIN_C || cTeam == 0 || isCityInProduction(cIdx)) return false;
+        if (toHangar) {
+            int maxPerCity = (gameMode == MODE_SANDBOX) ? 3 : playerHangarLevel;
+            if (maxPerCity <= 0) return false;
+            int used = 0;
+            for (int h = 0; h < cityHangars.size(); ++h) {
+                if (cityHangars[h].active && cityHangars[h].cityIdx == cIdx && cityHangars[h].teamId == cTeam) ++used;
+            }
+            for (int i = 0; i < cityProductions.size(); ++i) {
+                if (cityProductions[i].ticksRemaining > 0 && cityProductions[i].cellIdx == cIdx && cityProductions[i].targetX < 0 && cityProductions[i].teamId == cTeam) ++used;
+            }
+            if (used >= maxPerCity) return false;
+        }
 
         if (unitType == UNIT_TANK && gameMode != MODE_SANDBOX) {
             if (cTeam >= teamTankResearched.size() || teamTankResearched[cTeam] == 0) return false;
@@ -4242,7 +4319,7 @@ public:
         }
 
         bool isAir = (unitType == UNIT_PLANE || unitType == UNIT_BOMB || unitType == UNIT_BOMB_PLUS);
-        if (isAir && (absInt(cx - tx) + absInt(cy - ty) > rules.planeMaxRange)) return false;
+        if (!toHangar && isAir && (absInt(cx - tx) + absInt(cy - ty) > rules.planeMaxRange)) return false;
 
         int baseTicks = 20, econCost = 50;
         int32_t troopCost = FP_ONE * 4;
@@ -4331,9 +4408,271 @@ public:
         return true;
     }
 
+    int getFortifyLineCost(int x0, int y0, int x1, int y1, int teamId) const {
+        if (!inBounds(x0, y0) || !inBounds(x1, y1)) return 0;
+        uint16_t uTeam = static_cast<uint16_t>(teamId);
+        int dx = absInt(x1 - x0), dy = -absInt(y1 - y0);
+        int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy, cx = x0, cy = y0, cnt = 0;
+        while (cnt < 7) {
+            if (inBounds(cx, cy)) {
+                int idx = index(cx, cy);
+                if (hotTeam[idx] == uTeam && hotTerrain[idx] == TERRAIN_H && currentGrid[idx].col.disorgTimer == 0) ++cnt;
+            }
+            if (cx == x1 && cy == y1) break;
+            int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; cx += sx; }
+            if (e2 <= dx) { err += dx; cy += sy; }
+        }
+        return cnt * 25;
+    }
+
+    bool cmdBuildFortifyLine(int x0, int y0, int x1, int y1, int teamId) {
+        if (!inBounds(x0, y0) || !inBounds(x1, y1)) return false;
+        uint16_t uTeam = static_cast<uint16_t>(teamId);
+        if (!isActionReady(uTeam, 2)) return false;
+        int cost = getFortifyLineCost(x0, y0, x1, y1, teamId);
+        if (cost <= 0 || !spendTreasury(uTeam, cost)) return false;
+        triggerActionCooldown(uTeam, 2);
+        int dx = absInt(x1 - x0), dy = -absInt(y1 - y0);
+        int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy, cx = x0, cy = y0, placed = 0;
+        while (placed < 7) {
+            if (inBounds(cx, cy)) {
+                int idx = index(cx, cy);
+                if (hotTeam[idx] == uTeam && hotTerrain[idx] == TERRAIN_H && currentGrid[idx].col.disorgTimer == 0) {
+                    currentGrid[idx].terrain = TERRAIN_F;
+                    currentGrid[idx].col.fortifyTimer = 120;
+                    syncHotCell(idx);
+                    wakeCellAndRadius2Current(idx);
+                    updateCellVisual(idx);
+                    ++placed;
+                }
+            }
+            if (cx == x1 && cy == y1) break;
+            int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; cx += sx; }
+            if (e2 <= dx) { err += dx; cy += sy; }
+        }
+        pushActionEvent(uTeam, 2, (x0 + x1) >> 1, (y0 + y1) >> 1);
+        topologyDirty = true; computeTopologyAndTelemetry(false); rebuildActiveSet(); ++renderVersion;
+        return placed > 0;
+    }
+
+    int getRescueOperationCost() const { return 380; }
+    bool cmdRescueOperation(int teamId) {
+        if (teamId <= 0 || teamId >= teamCohesionFP.size()) return false;
+        if (teamRescueCooldown[teamId] > 0) return false;
+        if (teamCollapseTicks[teamId] == 0 && teamCohesionFP[teamId] >= (FP_ONE * 50)) return false;
+        uint16_t uTeam = static_cast<uint16_t>(teamId);
+        if (gameMode != MODE_SANDBOX && !spendTreasury(uTeam, getRescueOperationCost())) return false;
+        teamCollapseTicks[teamId] = 0;
+        teamCohesionFP[teamId] += (FP_ONE * 45);
+        if (teamCohesionFP[teamId] > (FP_ONE * 100)) teamCohesionFP[teamId] = FP_ONE * 100;
+        teamRescueCooldown[teamId] = 160;
+        int ux = width >> 1, uy = height >> 1;
+        for (int ci = 0; ci < cityIndices.size(); ++ci) {
+            int cIdx = cityIndices[ci];
+            if (hotTeam[cIdx] != uTeam) continue;
+            ux = cIdx % width; uy = cIdx / width;
+            for (int dy = -4; dy <= 4; ++dy) {
+                for (int dx = -4; dx <= 4; ++dx) {
+                    if (absInt(dx) + absInt(dy) > 4) continue;
+                    int nx = ux + dx, ny = uy + dy;
+                    if (inBounds(nx, ny)) {
+                        int nIdx = index(nx, ny);
+                        if (hotTeam[nIdx] == uTeam) {
+                            currentGrid[nIdx].col.disorgTimer = 0;
+                            wakeActiveCurrent(nIdx);
+                            updateCellVisual(nIdx);
+                        }
+                    }
+                }
+            }
+        }
+        pushActionEvent(uTeam, 10, ux, uy);
+        rebuildActiveSet(); ++renderVersion;
+        return true;
+    }
+
+    int getHangarLevel() const { return playerHangarLevel; }
+    int getHangarUpgradeCost() const {
+        if (playerHangarLevel == 0) return 120;
+        if (playerHangarLevel == 1) return 260;
+        if (playerHangarLevel == 2) return 450;
+        return 0;
+    }
+    bool cmdUpgradeHangar() {
+        if (playerHangarLevel >= 3) return false;
+        int cost = getHangarUpgradeCost();
+        if (gameMode != MODE_SANDBOX && !spendTreasury(static_cast<uint16_t>(playerTeamId), cost)) return false;
+        ++playerHangarLevel;
+        int ux = width >> 1, uy = height >> 1;
+        for (int n = 1; n <= totalNations; ++n) {
+            if (nationTeams[n] == static_cast<uint16_t>(playerTeamId)) { ux = static_cast<int>(nationCentroidX[n]); uy = static_cast<int>(nationCentroidY[n]); break; }
+        }
+        pushActionEvent(static_cast<uint16_t>(playerTeamId), 7, ux, uy);
+        return true;
+    }
+
+    bool cmdQueueHangarProduction(int cx, int cy, int unitType) {
+        return cmdQueueProduction(cx, cy, unitType, -1, -1);
+    }
+
+    bool cmdSetHangarTarget(int slotIdx, int tx, int ty) {
+        if (slotIdx < 0 || slotIdx >= cityHangars.size() || !cityHangars[slotIdx].active || !inBounds(tx, ty)) return false;
+        const HangarSlot& hs = cityHangars[slotIdx];
+        bool isAir = (hs.unitType == UNIT_PLANE || hs.unitType == UNIT_BOMB || hs.unitType == UNIT_BOMB_PLUS);
+        if (isAir && (absInt(hs.originX - tx) + absInt(hs.originY - ty) > rules.planeMaxRange)) return false;
+        cityHangars[slotIdx].targetX = tx;
+        cityHangars[slotIdx].targetY = ty;
+        return true;
+    }
+
+    bool cmdScrapHangarUnit(int slotIdx) {
+        if (slotIdx < 0 || slotIdx >= cityHangars.size() || !cityHangars[slotIdx].active) return false;
+        HangarSlot& hs = cityHangars[slotIdx];
+        int refund = (hs.unitType == UNIT_TANK) ? 65 : (hs.unitType == UNIT_ARTILLERY ? 38 : (hs.unitType == UNIT_PLANE ? 28 : 25));
+        if (hs.teamId > 0 && hs.teamId < teamTreasuryFP.size()) {
+            teamTreasuryFP[hs.teamId] += (static_cast<int64_t>(refund) << FP_SHIFT);
+        }
+        hs = HangarSlot();
+        updateEconomyRates(false);
+        return true;
+    }
+
+    int launchHangarFiltered(int filterX, int filterY) {
+        int launched = 0;
+        for (int h = 0; h < cityHangars.size(); ++h) {
+            HangarSlot& hs = cityHangars[h];
+            if (!hs.active || hs.teamId != static_cast<uint16_t>(playerTeamId) || hs.targetX < 0 || hs.targetY < 0) continue;
+            if (filterX >= 0 && (hs.originX != filterX || hs.originY != filterY)) continue;
+            MobileUnit u;
+            u.teamId = hs.teamId; u.type = hs.unitType; u.active = 1;
+            u.troopsFP = hs.payloadTroopsFP;
+            u.siegeAmmo = (hs.unitType == UNIT_ARTILLERY) ? 36 : 0;
+            bool isAir = (hs.unitType == UNIT_PLANE || hs.unitType == UNIT_BOMB || hs.unitType == UNIT_BOMB_PLUS);
+            if (isAir) u.initAirPath(hs.originX, hs.originY, hs.targetX, hs.targetY);
+            else computeGroundPath(hs.originX, hs.originY, hs.targetX, hs.targetY, u);
+            spawnMobileUnit(u);
+            pushActionEvent(u.teamId, 3, hs.originX, hs.originY);
+            hs = HangarSlot();
+            ++launched;
+        }
+        if (launched > 0) { updateEconomyRates(false); rebuildExportBuffers(); }
+        return launched;
+    }
+    int cmdLaunchHangarAll() { return launchHangarFiltered(-1, -1); }
+    int cmdLaunchCityHangar(int cx, int cy) { return launchHangarFiltered(cx, cy); }
+
+    int getHangarCount() {
+        hangarExportBuf.clear();
+        int cnt = 0;
+        for (int h = 0; h < cityHangars.size(); ++h) {
+            const HangarSlot& hs = cityHangars[h];
+            if (!hs.active || hs.teamId != static_cast<uint16_t>(playerTeamId)) continue;
+            hangarExportBuf.pushBack(h);
+            hangarExportBuf.pushBack(hs.unitType);
+            hangarExportBuf.pushBack(hs.originX);
+            hangarExportBuf.pushBack(hs.originY);
+            hangarExportBuf.pushBack(hs.targetX);
+            hangarExportBuf.pushBack(hs.targetY);
+            hangarExportBuf.pushBack(hs.payloadTroopsFP >> FP_SHIFT);
+            hangarExportBuf.pushBack(hs.cityIdx);
+            ++cnt;
+        }
+        return cnt;
+    }
+    int32_t* getHangarPtr() { return hangarExportBuf.rawData(); }
+
+    int getTeamDemobCooldown(int teamId) const {
+        return (teamId > 0 && teamId < teamDemobCooldown.size()) ? teamDemobCooldown[teamId] : 0;
+    }
+    int getTeamReqCooldown(int teamId) const {
+        return (teamId > 0 && teamId < teamReqCooldown.size()) ? teamReqCooldown[teamId] : 0;
+    }
+    bool cmdEmergencyDemobilize(int teamId) {
+        if (teamId <= 0 || teamId >= teamTreasuryFP.size()) return false;
+        if (teamId < teamDemobCooldown.size() && teamDemobCooldown[teamId] > 0) return false;
+        if (topologyDirty || softTopologyDirty) computeTopologyAndTelemetry(false);
+        uint16_t uTeam = static_cast<uint16_t>(teamId);
+        int total = width * height;
+        int64_t totalCutFP = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < total; ++i) {
+                if (hotTeam[i] != uTeam) continue;
+                if (pass == 0 && currentGrid[i].col.borderDist == 0) continue;
+                int32_t floorTr = (hotTerrain[i] == TERRAIN_C || pass == 1) ? (FP_ONE * 2) : FP_ONE;
+                int32_t cur = currentGrid[i].col.localTroopsFP;
+                if (cur > floorTr) {
+                    int32_t ratio = (pass == 0) ? 614 : 358;
+                    int32_t cut = static_cast<int32_t>((static_cast<int64_t>(cur - floorTr) * ratio) >> FP_SHIFT);
+                    if (cut > 0) {
+                        currentGrid[i].col.localTroopsFP = cur - cut;
+                        hotTroopsFP[i] = currentGrid[i].col.localTroopsFP;
+                        totalCutFP += cut;
+                        wakeActiveCurrent(i);
+                        updateCellVisual(i);
+                    }
+                }
+            }
+            if (totalCutFP > 0) break;
+        }
+        if (totalCutFP <= 0) return false;
+        int64_t gainFP = (totalCutFP * 3) >> 1;
+        if (gainFP < (FP_ONE * 45)) gainFP = FP_ONE * 45;
+        if (gainFP > (FP_ONE * 260)) gainFP = FP_ONE * 260;
+        teamTreasuryFP[uTeam] += gainFP;
+        if (teamId < teamDemobCooldown.size()) teamDemobCooldown[teamId] = 80;
+        computeTopologyAndTelemetry(false);
+        int ux = width >> 1, uy = height >> 1;
+        for (int n = 1; n <= totalNations; ++n) {
+            if (nationTeams[n] == uTeam) { ux = static_cast<int>(nationCentroidX[n]); uy = static_cast<int>(nationCentroidY[n]); break; }
+        }
+        pushActionEvent(uTeam, 11, ux, uy);
+        rebuildActiveSet(); ++renderVersion;
+        return true;
+    }
+
+    bool cmdNationalRequisition(int teamId) {
+        if (teamId <= 0 || teamId >= teamCohesionFP.size()) return false;
+        if (teamId < teamReqCooldown.size() && teamReqCooldown[teamId] > 0) return false;
+        if (teamCollapseTicks[teamId] > 0 || teamCohesionFP[teamId] < (FP_ONE * 40)) return false;
+        uint16_t uTeam = static_cast<uint16_t>(teamId);
+        int ux = width >> 1, uy = height >> 1;
+        for (int n = 1; n <= totalNations; ++n) {
+            if (nationTeams[n] == uTeam) { ux = static_cast<int>(nationCentroidX[n]); uy = static_cast<int>(nationCentroidY[n]); break; }
+        }
+        damageTeamCohesion(uTeam, FP_ONE * 15, ux, uy);
+        teamTreasuryFP[uTeam] += (FP_ONE * 160);
+        if (teamId < teamReqCooldown.size()) teamReqCooldown[teamId] = 60;
+        pushActionEvent(uTeam, 12, ux, uy);
+        return true;
+    }
+
+    void setPlayerAutoCity(bool enabled) { playerAutoCity = enabled; }
+    bool getPlayerAutoCity() const { return playerAutoCity; }
+
+    int getTeamCohesion(int teamId) const {
+        return (teamId > 0 && teamId < teamCohesionFP.size()) ? (teamCohesionFP[teamId] >> FP_SHIFT) : 100;
+    }
+    int getTeamCollapseTicks(int teamId) const {
+        return (teamId > 0 && teamId < teamCollapseTicks.size()) ? teamCollapseTicks[teamId] : 0;
+    }
+    int getTeamBreakthroughTicks(int teamId) const {
+        return (teamId > 0 && teamId < teamBreakthroughTicks.size()) ? teamBreakthroughTicks[teamId] : 0;
+    }
+    int getTeamRescueCooldown(int teamId) const {
+        return (teamId > 0 && teamId < teamRescueCooldown.size()) ? teamRescueCooldown[teamId] : 0;
+    }
+    int getTeamSupplyCap(int teamId) const {
+        return (teamId > 0 && teamId < teamSupplyCap.size()) ? teamSupplyCap[teamId] : 350;
+    }
+
     int getReinforceBordersCost() const { return 260; }
     bool cmdReinforceBorders(int teamId) {
         if (teamId <= 0 || teamId >= teamTreasuryFP.size()) return false;
+        if (topologyDirty || softTopologyDirty) computeTopologyAndTelemetry(false);
         uint16_t uTeam = static_cast<uint16_t>(teamId);
         if (gameMode != MODE_SANDBOX && !spendTreasury(uTeam, getReinforceBordersCost())) return false;
         const TeamConfig& cfg = getConfigSafe(uTeam);
@@ -4345,16 +4684,18 @@ public:
                 int nSize = (nId > 0 && nId < nationSizes.size()) ? nationSizes[nId] : 1;
                 int32_t maxCap = FP_ONE, effEq = FP_ONE;
                 computeCellCapacityAndEquilibrium(currentGrid[i], cfg, nSize, i, maxCap, effEq);
-                Cell& dCell = ensureDirty(i);
-                int32_t nextTr = dCell.col.localTroopsFP + (FP_ONE * 3);
-                dCell.col.localTroopsFP = nextTr > maxCap ? maxCap : nextTr;
-                dCell.col.entrenchTicks = rules.maxEntrenchTicks;
-                dCell.col.disorgTimer = 0;
-                hotTroopsFP[i] = dCell.col.localTroopsFP;
-                markActiveNext(i);
+                Cell& c = currentGrid[i];
+                int32_t nextTr = c.col.localTroopsFP + (FP_ONE * 3);
+                c.col.localTroopsFP = nextTr > maxCap ? maxCap : nextTr;
+                c.col.entrenchTicks = static_cast<uint8_t>(rules.maxEntrenchTicks);
+                c.col.disorgTimer = 0;
+                c.col.stableTicks = 0;
+                hotTroopsFP[i] = c.col.localTroopsFP;
+                wakeActiveCurrent(i);
                 updateCellVisual(i);
             }
         }
+        computeTopologyAndTelemetry(false);
         for (int n = 1; n <= totalNations; ++n) {
             if (nationTeams[n] == uTeam) { ux = static_cast<int>(nationCentroidX[n]); uy = static_cast<int>(nationCentroidY[n]); break; }
         }
@@ -4433,6 +4774,11 @@ public:
         pushActionEvent(static_cast<uint16_t>(playerTeamId), 7, ux, uy);
         rebuildActiveSet();
         return true;
+    }
+
+    void resetPlayerUpgrades() {
+        for (int i = 0; i < 6; ++i) playerUpgrades[i] = 0;
+        playerHangarLevel = 0;
     }
 
     void applyCampaignUpgrade(int statIdx) {
@@ -4670,6 +5016,150 @@ public:
     uint32_t getRenderVersion() const { return renderVersion; }
     int getTeamCount() const { return teamConfigs.size() - 1; }
     bool isTeamActive(int teamId) const { return teamId > 0 && teamId < teamConfigs.size() && teamConfigs[teamId].active; }
+    void spawnTutorialEnemyUnit(uint8_t uType, int sx, int sy, int tx, int ty) {
+        MobileUnit u;
+        u.teamId = 2; u.type = uType; u.active = 1;
+        u.troopsFP = (uType == UNIT_TANK) ? (FP_ONE * 14) : (FP_ONE * 6);
+        u.siegeAmmo = (uType == UNIT_ARTILLERY) ? 36 : 0;
+        computeGroundPath(sx, sy, tx, ty, u);
+        spawnMobileUnit(u);
+        pushActionEvent(2, 3, sx, sy);
+    }
+
+    void enterTutorialPhase(int nextPhase) {
+        tutorialPhase = nextPhase;
+        if (nextPhase == 3) {
+            teamTreasuryFP[1] += (FP_ONE * 140);
+            spawnTutorialEnemyUnit(UNIT_TANK, 44, 17, 15, 17);
+            tutorialPauseReq = 3;
+        } else if (nextPhase == 4) {
+            teamTreasuryFP[1] += (FP_ONE * 120);
+            spawnTutorialEnemyUnit(UNIT_ARTILLERY, 36, 17, 22, 17);
+            tutorialPauseReq = 4;
+        } else if (nextPhase == 5) {
+            if (teamExperienceFP[1] < (FP_ONE * 12)) teamExperienceFP[1] = FP_ONE * 12;
+            teamTreasuryFP[1] += (FP_ONE * 520);
+            tutorialPauseReq = 5;
+        }
+    }
+
+    void runTutorialScript() {
+        if (tutorialPhase <= 0 || campaignStatus != CAMP_PLAYING) return;
+        if (tutorialPhase == 1) {
+            if (teamFertileCells[1] >= 1 && currentTick >= 8) {
+                enterTutorialPhase(2);
+            }
+        } else if (tutorialPhase == 2) {
+            bool bridgeBuilt = false;
+            for (int y = 0; y < height && !bridgeBuilt; ++y) {
+                if (hotTerrain[index(24, y)] == TERRAIN_T || hotTerrain[index(25, y)] == TERRAIN_T) bridgeBuilt = true;
+            }
+            bool crossed = false;
+            for (int i = 0; i < mobileUnits.size(); ++i) {
+                if (mobileUnits[i].active && mobileUnits[i].teamId == 1 && mobileUnits[i].x >= 24) { crossed = true; break; }
+            }
+            if (bridgeBuilt || crossed) {
+                enterTutorialPhase(3);
+            }
+        } else if (tutorialPhase == 3) {
+            bool tankAlive = false;
+            for (int i = 0; i < mobileUnits.size(); ++i) {
+                if (mobileUnits[i].active && mobileUnits[i].teamId == 2 && mobileUnits[i].type == UNIT_TANK) { tankAlive = true; break; }
+            }
+            if (!tankAlive) {
+                enterTutorialPhase(4);
+            }
+        } else if (tutorialPhase == 4) {
+            bool artAlive = false;
+            for (int i = 0; i < mobileUnits.size(); ++i) {
+                if (mobileUnits[i].active && mobileUnits[i].teamId == 2 && mobileUnits[i].type == UNIT_ARTILLERY) { artAlive = true; break; }
+            }
+            if (!artAlive) {
+                enterTutorialPhase(5);
+            }
+        }
+    }
+
+    void loadTutorialLevel() {
+        gameMode = MODE_CAMPAIGN;
+        campaignLevel = 0;
+        campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 1;
+        tutorialPauseReq = 0;
+        playerTeamId = 1;
+        rules.cityMinNationArea = 16;
+        rules.cityMinGroupCells = 3;
+
+        int w = 56, h = 34;
+        initGrid(w, h, false);
+        resetPlayerUpgrades();
+
+        for (uint16_t t = 1; t <= 2; ++t) {
+            teamConfigs[t].maxAreaLimit = 0;
+            teamConfigs[t].expansionFrictionFP = 120;
+            teamConfigs[t].troopRegenFP = 384;
+        }
+        teamTreasuryFP[1] = FP_ONE * 160;
+        teamTreasuryFP[2] = FP_ONE * 80;
+        teamConfigs[1].isAI = false; teamConfigs[1].autoCityFounding = false;
+        applyPlayerUpgradesToTeam(1);
+        teamPostures[1] = 0;
+        teamConfigs[2].isAI = false; teamConfigs[2].autoCityFounding = false;
+        teamPostures[2] = 0;
+        teamConfigs[3].active = false;
+
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                Cell& c = currentGrid[index(x, y)];
+                c = Cell();
+                c.growthFactor = 64;
+                if (x == 24 || x == 25) {
+                    c.terrain = TERRAIN_N; c.clearTransitData();
+                } else if ((x - 15) * (x - 15) + (y - 17) * (y - 17) <= 6) {
+                    c.terrain = TERRAIN_R; c.growthFactor = 112;
+                }
+            }
+        }
+
+        for (int dy = -2; dy <= 2; ++dy) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                int idx = index(9 + dx, 17 + dy);
+                currentGrid[idx].terrain = (dx == 0 && dy == 0) ? TERRAIN_C : TERRAIN_H;
+                currentGrid[idx].col.teamId = 1;
+                currentGrid[idx].col.localTroopsFP = (dx == 0 && dy == 0) ? FP_ONE * 6 : FP_ONE * 4;
+            }
+        }
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int idx = index(29 + dx, 17 + dy);
+                currentGrid[idx].terrain = TERRAIN_H;
+                currentGrid[idx].col.teamId = 2;
+                currentGrid[idx].col.localTroopsFP = FP_ONE * 2;
+            }
+        }
+        for (int dy = -2; dy <= 2; ++dy) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                int idx = index(46 + dx, 17 + dy);
+                currentGrid[idx].terrain = (dx == 0 && dy == 0) ? TERRAIN_C : (dx == -2 ? TERRAIN_F : TERRAIN_H);
+                currentGrid[idx].col.teamId = 2;
+                currentGrid[idx].col.localTroopsFP = (dx == 0 && dy == 0) ? FP_ONE * 6 : FP_ONE * 3;
+            }
+        }
+
+        chunksDirty = true;
+        computeTopologyAndTelemetry(false); rebuildActiveSet(); rebuildExportBuffers(); updateAllVisuals();
+    }
+
+    int getTutorialPhase() const { return tutorialPhase; }
+    void setTutorialPhase(int p) {
+        if (p >= 1 && p <= 5) enterTutorialPhase(p);
+    }
+    int pollTutorialPause() {
+        int r = tutorialPauseReq;
+        tutorialPauseReq = 0;
+        return r;
+    }
+
     int getCampaignLevel() const { return campaignLevel; }
     int getCampaignStatus() const { return campaignStatus; }
     int getPlayerTeamId() const { return playerTeamId; }

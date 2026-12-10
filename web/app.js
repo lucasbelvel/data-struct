@@ -62,8 +62,10 @@ let lastAffordableMask = 0;
 let actionRipples = [];
 let actionFeedLog = [];
 let lastAnimTs = 0;
-const ACTION_EVENT_LABELS = ["", "Envio", "Invasion", "Unidad lista", "Ciudad fundada", "Ciudad tomada", "Camino T", "+Mejora", "Tanque destruido"];
-const ACTION_EVENT_COLORS = ["#ffffff", "#38bdf8", "#facc15", "#a78bfa", "#4ade80", "#fb923c", "#fde68a", "#34d399", "#ef4444"];
+const ACTION_EVENT_LABELS = ["", "Envio", "Invasion", "Unidad lista", "Ciudad fundada", "Ciudad tomada", "Camino T", "+Mejora", "Tanque destruido", "COLAPSO (100t)", "Rescate Nacional", "Desmovilizacion", "Requisa Nacional"];
+const ACTION_EVENT_COLORS = ["#ffffff", "#38bdf8", "#facc15", "#a78bfa", "#4ade80", "#fb923c", "#fde68a", "#34d399", "#ef4444", "#f43f5e", "#22d3ee", "#fbbf24", "#f97316"];
+let selectedHangarSlot = -1;
+let activeCityPopup = null;
 let panStartScreen = { x: 0, y: 0 };
 let panStartCam = { x: 0, y: 0 };
 let dragStartCell = null;
@@ -161,7 +163,185 @@ function setUpgradePanelOpen(open) {
     if (bUpg) bUpg.classList.toggle("drawer-open", open);
 }
 
+function closeCityPopup() {
+    activeCityPopup = null;
+    const pop = document.getElementById("cityPopup");
+    if (pop) pop.classList.add("hidden");
+}
+
+function positionCityPopup() {
+    const pop = document.getElementById("cityPopup");
+    if (!pop || !activeCityPopup) return;
+    const sx = camPanX + (activeCityPopup.x + 0.5) * camZoom;
+    const sy = camPanY + activeCityPopup.y * camZoom;
+    const pw = 268;
+    const ph = pop.offsetHeight || 220;
+    let left = Math.round(sx - pw / 2);
+    let top = Math.round(sy - ph - 12);
+    if (left < 10) left = 10;
+    if (left + pw > canvas.width - 10) left = Math.max(10, canvas.width - pw - 10);
+    if (top < 10) top = Math.round(sy + camZoom + 10);
+    if (top + ph > canvas.height - 90) top = Math.max(10, canvas.height - ph - 90);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+}
+
+function renderCityPopup() {
+    const pop = document.getElementById("cityPopup");
+    if (!pop || !activeCityPopup || !isTacticalMode()) { if (pop) pop.classList.add("hidden"); return; }
+    const pTeam = getPlayerTeamId();
+    const { x, y } = activeCityPopup;
+    if (Module._get_cell_terrain(x, y) !== 8 || Module._get_cell_team(x, y) !== pTeam) {
+        closeCityPopup(); return;
+    }
+    const treas = Module._get_team_treasury(pTeam);
+    const hLvl = Module._get_hangar_level ? Module._get_hangar_level() : 0;
+    const tankOk = Module._is_tank_researched ? Module._is_tank_researched(pTeam) === 1 : false;
+    const tankCd = Module._get_tank_cooldown ? Module._get_tank_cooldown(pTeam) : 0;
+
+    let prodInfo = null;
+    const pCnt = Module._get_prod_count();
+    if (pCnt > 0) {
+        const pArr = new Int32Array(Module.HEAP32.buffer, Module._get_prod_ptr(), pCnt * 7);
+        for (let i = 0; i < pCnt; i++) {
+            if (pArr[i * 7 + 0] === x && pArr[i * 7 + 1] === y) {
+                prodInfo = { type: pArr[i * 7 + 3], rem: pArr[i * 7 + 4], tot: pArr[i * 7 + 5], war: pArr[i * 7 + 6] === 1 };
+                break;
+            }
+        }
+    }
+
+    const uNames = ["Inf", "Tanque", "Avion", "Bomba", "B+", "Artilleria", "Ing"];
+    const citySlots = [];
+    if (Module._get_hangar_count && Module._get_hangar_ptr) {
+        const hCnt = Module._get_hangar_count();
+        if (hCnt > 0) {
+            const hArr = new Int32Array(Module.HEAP32.buffer, Module._get_hangar_ptr(), hCnt * 8);
+            for (let i = 0; i < hCnt; i++) {
+                if (hArr[i * 8 + 2] === x && hArr[i * 8 + 3] === y) {
+                    citySlots.push({ slot: hArr[i * 8 + 0], type: hArr[i * 8 + 1], tx: hArr[i * 8 + 4], ty: hArr[i * 8 + 5] });
+                }
+            }
+        }
+    }
+
+    const canStore = hLvl > 0 && citySlots.length < hLvl;
+    const wantHangar = canStore && (document.getElementById("chkPopupHangar") ? document.getElementById("chkPopupHangar").checked : true);
+    const unitDefs = [
+        { type: 5, name: "Artilleria de Asedio", cost: 75, locked: false, meta: "75 sum." },
+        { type: 2, name: "Avion de Infiltracion", cost: 55, locked: false, meta: "55 sum." },
+        { type: 1, name: "Tanque de Ruptura", cost: 130, locked: !tankOk || tankCd > 0, meta: !tankOk ? "Investigar" : (tankCd > 0 ? `CD ${tankCd}t` : "130 sum.") }
+    ];
+
+    let bodyHtml = `<div class="city-popup-head"><span>Ciudad (${x}, ${y})</span><button id="btnCloseCityPop" style="padding:0.1rem 0.4rem;">X</button></div>`;
+    if (prodInfo) {
+        bodyHtml += `<div style="display:flex; justify-content:space-between; align-items:center; color:${prodInfo.war ? "#fca5a5" : "#7dd3fc"};">
+            <span>${prodInfo.war ? "Bloqueada (guerra)" : `Fabricando ${uNames[prodInfo.type] || "U"} (${prodInfo.rem}t)`}</span>
+            <button id="btnPopCancelProd" class="danger" style="padding:0.15rem 0.45rem; font-size:0.7rem;">Cancelar</button>
+        </div>`;
+    } else {
+        bodyHtml += `<label style="display:flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:${canStore ? "#bae6fd" : "#64748b"};">
+            <input type="checkbox" id="chkPopupHangar" ${wantHangar ? "checked" : ""} ${canStore ? "" : "disabled"} style="width:auto; margin:0;">
+            ${hLvl === 0 ? "Hangar (Requiere investigacion)" : `Guardar en Hangar (${citySlots.length}/${hLvl})`}
+        </label>`;
+        for (const u of unitDefs) {
+            const afford = !u.locked && treas >= u.cost;
+            const cls = u.locked || !afford ? "unaffordable" : "affordable";
+            bodyHtml += `<button class="city-popup-unit ${cls}" data-popunit="${u.type}" ${u.locked ? "disabled" : ""}><span>${u.name}</span><span>${u.meta}</span></button>`;
+        }
+    }
+
+    if (citySlots.length > 0) {
+        let readyLocal = 0;
+        bodyHtml += `<div style="border-top:1px solid #334155; padding-top:0.3rem; display:flex; flex-direction:column; gap:3px;">
+            <div style="font-size:0.68rem; color:#94a3b8; font-weight:600;">HANGAR LOCAL (${citySlots.length}/${hLvl})</div>`;
+        for (const s of citySlots) {
+            const hasT = s.tx >= 0 && s.ty >= 0;
+            if (hasT) readyLocal++;
+            bodyHtml += `<div class="city-hangar-row">
+                <span>${uNames[s.type] || "U"}${hasT ? ` ->(${s.tx},${s.ty})` : ""}</span>
+                <span style="display:flex; gap:3px;">
+                    <button class="pop-aim-btn" data-slot="${s.slot}" style="padding:0.12rem 0.38rem; font-size:0.69rem;">${hasT ? "Cambiar" : "Apuntar"}</button>
+                    <button class="pop-scrap-btn danger" data-slot="${s.slot}" style="padding:0.12rem 0.35rem; font-size:0.69rem;" title="Desguazar (+50% suministros)">-50%</button>
+                </span>
+            </div>`;
+        }
+        if (readyLocal > 0) {
+            bodyHtml += `<button id="btnPopLaunchCity" class="primary" style="padding:0.25rem; font-size:0.72rem;">Lanzar de esta ciudad (${readyLocal})</button>`;
+        }
+        bodyHtml += `</div>`;
+    }
+    bodyHtml += `<button id="btnPopUseOrigin" style="padding:0.2rem; font-size:0.69rem; color:#94a3b8;">Usar ciudad como origen de orden</button>`;
+
+    pop.innerHTML = bodyHtml;
+    pop.classList.remove("hidden");
+    positionCityPopup();
+
+    document.getElementById("btnCloseCityPop")?.addEventListener("click", closeCityPopup);
+    document.getElementById("btnPopCancelProd")?.addEventListener("click", () => {
+        Module._cmd_cancel_production(x, y);
+        renderAll();
+    });
+    pop.querySelectorAll("[data-popunit]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const uType = Number(btn.dataset.popunit);
+            const toH = document.getElementById("chkPopupHangar")?.checked;
+            if (toH && Module._cmd_queue_hangar_production) {
+                const ok = Module._cmd_queue_hangar_production(x, y, uType) === 1;
+                document.getElementById("lblCampActionHint").textContent = ok
+                    ? "Unidad en produccion hacia el Hangar de esta ciudad."
+                    : "No se pudo iniciar la produccion (revise suministros, cupo o investigacion).";
+                if (ok) closeCityPopup();
+                renderAll();
+            } else {
+                setTacticalAction("produce");
+                const sel = document.getElementById("selCampUnitType");
+                if (sel) sel.value = String(uType);
+                const chk = document.getElementById("chkToHangar");
+                if (chk) chk.checked = false;
+                campOriginCell = { x, y };
+                closeCityPopup();
+                document.getElementById("lblCampActionHint").textContent = `Ciudad (${x}, ${y}) lista. Haga clic en el objetivo en el mapa.`;
+                renderAll();
+            }
+        });
+    });
+    pop.querySelectorAll(".pop-aim-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            selectedHangarSlot = Number(btn.dataset.slot);
+            campOriginCell = null;
+            closeCityPopup();
+            document.getElementById("lblCampActionHint").textContent = "Haga clic en el mapa para fijar el objetivo del vehiculo en Hangar.";
+            renderAll();
+        });
+    });
+    pop.querySelectorAll(".pop-scrap-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            if (Module._cmd_scrap_hangar_unit) Module._cmd_scrap_hangar_unit(Number(btn.dataset.slot));
+            renderAll();
+        });
+    });
+    document.getElementById("btnPopLaunchCity")?.addEventListener("click", () => {
+        if (Module._cmd_launch_city_hangar) {
+            const n = Module._cmd_launch_city_hangar(x, y);
+            if (n > 0) {
+                document.getElementById("lblCampActionHint").textContent = `Lanzadas ${n} unidad(es) desde Ciudad (${x}, ${y}).`;
+                closeCityPopup();
+                pollActionEvents(0);
+                renderAll();
+            }
+        }
+    });
+    document.getElementById("btnPopUseOrigin")?.addEventListener("click", () => {
+        campOriginCell = { x, y };
+        closeCityPopup();
+        document.getElementById("lblCampActionHint").textContent = `Origen fijado en Ciudad (${x}, ${y}). Seleccione el destino.`;
+        renderAll();
+    });
+}
+
 function closeTacticalDrawers() {
+    closeCityPopup();
     setUpgradePanelOpen(false);
     const dStat = document.getElementById("drawerStats");
     const bStat = document.getElementById("btnToggleStats");
@@ -1223,6 +1403,15 @@ function renderMobileUnitsAndProduction() {
         }
     }
 
+    if (selectedHangarSlot >= 0 && Module._cmd_set_hangar_target) {
+        const ok = Module._cmd_set_hangar_target(selectedHangarSlot, cell.x, cell.y) === 1;
+        hint.textContent = ok
+            ? `Objetivo (${cell.x}, ${cell.y}) asignado al Hangar. Pulse "Lanzar Todo" para el ataque sincronizado.`
+            : "Objetivo fuera de alcance aereo para esta unidad.";
+        selectedHangarSlot = -1;
+        renderAll();
+        return;
+    }
     if (campCityPaused) {
         const cCount = Module._get_city_candidate_count();
         if (cCount > 0) {
@@ -1334,6 +1523,29 @@ function renderTacticalAimPreview() {
                     "rgba(15, 23, 42, 0.92)",
                     isRear ? "#f472b6" : (ready ? "#22c55e" : "#f59e0b"),
                     isRear ? "#fbcfe8" : (ready ? "#86efac" : "#fde68a")
+                );
+            } else if (campAction === "fortify") {
+                const pts = computeLinePoints(campOriginCell.x, campOriginCell.y, hoverCell.x, hoverCell.y).slice(0, 7);
+                let validCnt = 0;
+                ctx.save();
+                for (const p of pts) {
+                    const okCell = Module._get_cell_team(p.x, p.y) === pTeam && Module._get_cell_terrain(p.x, p.y) === 1;
+                    if (okCell) validCnt++;
+                    ctx.fillStyle = okCell ? "rgba(148, 163, 184, 0.55)" : "rgba(239, 68, 68, 0.2)";
+                    ctx.strokeStyle = okCell ? "#e2e8f0" : "rgba(239, 68, 68, 0.45)";
+                    ctx.lineWidth = 1.3;
+                    ctx.fillRect(camPanX + p.x * camZoom, camPanY + p.y * camZoom, camZoom, camZoom);
+                    ctx.strokeRect(camPanX + p.x * camZoom + 0.5, camPanY + p.y * camZoom + 0.5, camZoom - 1, camZoom - 1);
+                }
+                ctx.restore();
+                const cost = Module._get_fortify_line_cost ? Module._get_fortify_line_cost(campOriginCell.x, campOriginCell.y, hoverCell.x, hoverCell.y, pTeam) : validCnt * 25;
+                const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 2) : 0;
+                const ready = cost > 0 && treas >= cost && cd === 0;
+                drawCursorPill(
+                    cost === 0 ? "Sin celdas H propias en linea" : `Fortificar (${validCnt} bastiones, 120t): ${cost} sum.${cd > 0 ? ` · CD ${cd}t` : ""}`,
+                    "rgba(15, 23, 42, 0.92)",
+                    ready ? "#22c55e" : "#ef4444",
+                    ready ? "#86efac" : "#fca5a5"
                 );
             } else if (campAction === "road") {
                 const pts = computeLinePoints(campOriginCell.x, campOriginCell.y, hoverCell.x, hoverCell.y);
@@ -1811,7 +2023,12 @@ function simulationLoop(timestamp) {
             if (recUndo) renderTimelineTree();
         }
         stepped = true;
-        if (isTacticalMode()) checkTacticalEndUI();
+        if (isTacticalMode()) {
+            if (Module._poll_tutorial_pause && Module._poll_tutorial_pause() > 0) {
+                stopSimulation();
+            }
+            checkTacticalEndUI();
+        }
     }
     const hadRipples = actionRipples.length > 0;
     pollActionEvents(dt);
@@ -1891,6 +2108,7 @@ function setTacticalAction(action) {
         invade: "Invasion Bresenham: clic en su nacion y luego en el punto destino. Si aun falta costo o CD, se encola.",
         produce: "Produccion urbana: seleccione una Ciudad propia y luego la celda objetivo (Tanque, Artilleria o Avion).",
         road: "Camino T en linea recta (10 sum./celda N): haga clic en el punto inicial y luego en el punto final.",
+        fortify: "Linea Fortificada temporal (120t, max 7 celdas, 25 sum./celda): clic en inicio y fin sobre territorio propio.",
         cancelProd: "Cancelar produccion: haga clic sobre una Ciudad propia con produccion en curso."
     };
     hint.textContent = hints[action] || "Seleccione una accion tactica.";
@@ -1961,8 +2179,19 @@ function refreshTacticalHUD() {
 
     const elT = document.getElementById("lblTreasury");
     const elI = document.getElementById("lblIncome");
-    if (elT) elT.textContent = Math.floor(treas).toString();
-    if (elI) elI.textContent = `+${inc.toFixed(1)}`;
+    const supCap = Module._get_team_supply_cap ? Module._get_team_supply_cap(pTeam) : 350;
+    if (elT) elT.textContent = `${Math.floor(treas)}/${supCap}`;
+    if (elI) elI.textContent = `${inc >= 0 ? "+" : ""}${inc.toFixed(1)}`;
+    const sPill = document.getElementById("supplyPill");
+    if (sPill) sPill.classList.toggle("deficit", inc < 0 || treas > supCap);
+    if (Module._get_team_cohesion && Module._get_team_collapse_ticks) {
+        const coh = Module._get_team_cohesion(pTeam);
+        const colT = Module._get_team_collapse_ticks(pTeam);
+        const elC = document.getElementById("lblCohesion");
+        const elCT = document.getElementById("lblCollapseTag");
+        if (elC) elC.textContent = `${coh}%`;
+        if (elCT) elCT.textContent = colT > 0 ? ` · COLAPSO ${colT}t` : "";
+    }
     if (lblTacticalCities) lblTacticalCities.textContent = `${prodCities}/${totCities}`;
 
     if (Module._get_team_experience && Module._get_team_xp_bonus_pct) {
@@ -1998,20 +2227,34 @@ function refreshTacticalHUD() {
         });
     }
 
-    // Actualizar enfriamientos visibles en la paleta tactica
-    if (Module._get_action_cooldown) {
-        document.querySelectorAll(".pal-btn[data-cd]").forEach(btn => {
-            const cdIdx = Number(btn.dataset.cd);
-            const rem = Module._get_action_cooldown(pTeam, cdIdx);
-            const cdSpan = btn.querySelector(".pal-cd");
-            if (rem > 0) {
-                btn.classList.add("cooling");
-                if (cdSpan) cdSpan.textContent = `CD ${rem}t`;
-            } else {
-                btn.classList.remove("cooling");
-                if (cdSpan) cdSpan.textContent = "";
-            }
-        });
+    // Actualizar enfriamientos y disponibilidad de suministros en la paleta tactica
+    const sendLvl = Number(document.getElementById("selCampSendAmt")?.value ?? 1);
+    const sendCost = sendLvl === 0 ? 5 : (sendLvl === 1 ? 12 : 25);
+    const minToolCost = { directed: sendCost, invade: 20, produce: 55, road: 10, city: 60, fortify: 25 };
+    document.querySelectorAll(".pal-btn.camp-tool").forEach(btn => {
+        const tool = btn.dataset.ctool;
+        const cdAttr = btn.dataset.cd;
+        const rem = (cdAttr !== undefined && Module._get_action_cooldown) ? Module._get_action_cooldown(pTeam, Number(cdAttr)) : 0;
+        const cdSpan = btn.querySelector(".pal-cd");
+        if (rem > 0) {
+            btn.classList.add("cooling");
+            if (cdSpan) cdSpan.textContent = `CD ${rem}t`;
+        } else {
+            btn.classList.remove("cooling");
+            if (cdSpan) cdSpan.textContent = "";
+        }
+        const reqCost = minToolCost[tool] || 0;
+        const canAfford = treas >= reqCost;
+        const fastAfford = rem > 0 && (tool === "directed" || tool === "invade") && treas >= reqCost * 2;
+        btn.classList.toggle("unaffordable", !canAfford);
+        btn.classList.toggle("affordable-ready", (canAfford && rem === 0) || fastAfford);
+    });
+
+    const btnAutoC = document.getElementById("btnToggleAutoCity");
+    if (btnAutoC && Module._get_player_auto_city) {
+        const acOn = Module._get_player_auto_city() === 1;
+        btnAutoC.classList.toggle("active-auto", acOn);
+        btnAutoC.textContent = acOn ? "Auto-Ciudad: ON" : "Auto-Ciudad: OFF";
     }
 
     // Evaluar mejoras e investigacion del tanque + auto-despliegue al desbloquear una nueva opcion
@@ -2071,6 +2314,106 @@ function refreshTacticalHUD() {
         btnDrills.classList.toggle("affordable", dOk);
         btnDrills.disabled = !dOk;
     }
+    const btnRescue = document.getElementById("btnRescueOp");
+    if (btnRescue && Module._get_rescue_operation_cost) {
+        const rCost = Module._get_rescue_operation_cost();
+        const rCd = Module._get_team_rescue_cooldown ? Module._get_team_rescue_cooldown(pTeam) : 0;
+        const coh = Module._get_team_cohesion ? Module._get_team_cohesion(pTeam) : 100;
+        const colT = Module._get_team_collapse_ticks ? Module._get_team_collapse_ticks(pTeam) : 0;
+        const rOk = rCd === 0 && treas >= rCost && (colT > 0 || coh < 50);
+        if (rOk) affordableMask |= (1 << 9);
+        btnRescue.textContent = rCd > 0 ? `Operacion de Rescate (CD ${rCd}t)` : `Operacion de Rescate (+45 Coh.) — ${rCost} sum.`;
+        btnRescue.classList.toggle("affordable", rOk);
+        btnRescue.disabled = !rOk;
+    }
+    if (Module._get_hangar_level && Module._get_hangar_upgrade_cost) {
+        const hLvl = Module._get_hangar_level();
+        const hCost = Module._get_hangar_upgrade_cost();
+        const hOk = hCost > 0 && treas >= hCost;
+        if (hOk) affordableMask |= (1 << 10);
+        const btnH = document.getElementById("btnUpgradeHangar");
+        const cardH = document.getElementById("hangarResearchCard");
+        if (cardH) cardH.classList.toggle("unlocked", hLvl >= 3);
+        if (btnH) {
+            btnH.classList.toggle("affordable", hOk);
+            btnH.textContent = hCost === 0
+                ? "Hangar al Maximo (3 veh./ciudad)"
+                : (hLvl === 0 ? `Investigar Hangar (1 veh./ciudad) — ${hCost} sum.` : `Ampliar Hangar (${hLvl} -> ${hLvl + 1}/ciudad) — ${hCost} sum.`);
+            btnH.disabled = !hOk;
+        }
+    }
+    const btnDemob = document.getElementById("btnDemobilize");
+    if (btnDemob && Module._get_team_demob_cooldown) {
+        const dCd = Module._get_team_demob_cooldown(pTeam);
+        btnDemob.textContent = dCd > 0 ? `Desmovilizacion de Emergencia (CD ${dCd}t)` : "Desmovilizacion de Emergencia (Gratis -> +Sum.)";
+        btnDemob.disabled = dCd > 0;
+        btnDemob.classList.toggle("deficit-alert", dCd === 0 && inc < 0);
+    }
+    const btnReq = document.getElementById("btnRequisition");
+    if (btnReq && Module._get_team_req_cooldown && Module._get_team_cohesion) {
+        const qCd = Module._get_team_req_cooldown(pTeam);
+        const coh = Module._get_team_cohesion(pTeam);
+        const colT = Module._get_team_collapse_ticks ? Module._get_team_collapse_ticks(pTeam) : 0;
+        const qOk = qCd === 0 && colT === 0 && coh >= 40;
+        btnReq.textContent = qCd > 0 ? `Requisa Nacional (CD ${qCd}t)` : "Requisa Nacional (-15% Coh. -> +160 sum.)";
+        btnReq.disabled = !qOk;
+        btnReq.classList.toggle("deficit-alert", qOk && inc < 0);
+    }
+    if (Module._get_hangar_count && Module._get_hangar_ptr) {
+        const hBar = document.getElementById("hangarBar");
+        const hSlots = document.getElementById("hangarSlots");
+        const btnLaunch = document.getElementById("btnLaunchHangarAll");
+        const hCnt = Module._get_hangar_count();
+        const uNames = ["Inf", "Tanque", "Avion", "Bomba", "B+", "Artilleria", "Ing"];
+        let readyCount = 0;
+        if (hSlots) {
+            let htmlSlots = "";
+            if (hCnt > 0) {
+                const hArr = new Int32Array(Module.HEAP32.buffer, Module._get_hangar_ptr(), hCnt * 8);
+                for (let i = 0; i < hCnt; i++) {
+                    const slotId = hArr[i * 8 + 0], ut = hArr[i * 8 + 1];
+                    const ox = hArr[i * 8 + 2], oy = hArr[i * 8 + 3];
+                    const tx = hArr[i * 8 + 4], ty = hArr[i * 8 + 5];
+                    const hasT = tx >= 0 && ty >= 0;
+                    if (hasT) readyCount++;
+                    const selCls = selectedHangarSlot === slotId ? "active-tool" : "";
+                    htmlSlots += `<button class="hangar-slot-btn ${selCls}" data-hslot="${slotId}" style="padding:0.2rem 0.45rem; font-size:0.72rem;" title="Ciudad (${ox},${oy})">${uNames[ut] || "U"}${hasT ? ` ->(${tx},${ty})` : " [Apuntar]"}</button>`;
+                }
+            }
+            hSlots.innerHTML = htmlSlots;
+            hSlots.querySelectorAll(".hangar-slot-btn").forEach(b => {
+                b.onclick = () => {
+                    selectedHangarSlot = Number(b.dataset.hslot);
+                    campOriginCell = null;
+                    closeCityPopup();
+                    document.getElementById("lblCampActionHint").textContent = "Haga clic en el mapa para fijar el objetivo de esta unidad del Hangar.";
+                    renderAll();
+                };
+            });
+        }
+        if (hBar) hBar.classList.toggle("visible", hCnt > 0);
+        if (btnLaunch) btnLaunch.disabled = readyCount === 0;
+    }
+    if (activeCityPopup) renderCityPopup();
+    const tutEl = document.getElementById("tutorialBanner");
+    if (tutEl && Module._get_tutorial_phase) {
+        const tp = Module._get_tutorial_phase();
+        tutEl.classList.toggle("visible", tp > 0);
+        if (tp > 0) {
+            const TUT_TEXTS = [
+                "",
+                "Fase 1/5 (Posturas): Pulsa W (Expandir) y Espacio para absorber la tierra fertil verde. Luego usa Q (Consolidar) para ahorrar mantenimiento.",
+                "Fase 2/5 (Caminos y Envio): Pulsa 4 (Camino T) y traza un puente sobre la franja oscura central para cruzar hacia el puesto enemigo.",
+                "Fase 3/5 (Counter al Tanque): Un Tanque enemigo avanza hacia tu flanco. Pulsa 6 (Fortificar) y traza una linea de bastiones delante de su ruta; luego pulsa Espacio.",
+                "Fase 4/5 (Counter a la Artilleria): Una Artilleria enemiga bombardea tu frente. Haz clic sobre tu Ciudad dorada, fabrica un Avion de Infiltracion y apunta sobre la artilleria.",
+                "Fase 5/5 (Hangar y Colapso): Abre el panel derecho para investigar Hangar y Tanque. Guarda unidades en tu ciudad, asigna objetivos sobre la capital enemiga y pulsa Lanzar Todo."
+            ];
+            const lblT = document.getElementById("lblTutorialText");
+            if (lblT) lblT.textContent = TUT_TEXTS[tp] || "";
+            const btnN = document.getElementById("btnTutorialNext");
+            if (btnN) btnN.style.display = tp < 5 ? "inline-block" : "none";
+        }
+    }
     const btnReinf = document.getElementById("btnReinforceBorders");
     if (btnReinf && Module._get_reinforce_borders_cost) {
         const rCost = Module._get_reinforce_borders_cost();
@@ -2127,6 +2470,14 @@ function handleTacticalClick(cell) {
         return;
     }
 
+    if (!campOriginCell && campAction !== "road" && campAction !== "fortify" && campAction !== "cancelProd" &&
+        Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
+        activeCityPopup = { x: cell.x, y: cell.y };
+        setUpgradePanelOpen(false);
+        renderCityPopup();
+        return;
+    }
+    if (activeCityPopup) closeCityPopup();
     if (campAction === "directed") {
         if (!campOriginCell) {
             if (Module._get_cell_team(cell.x, cell.y) === pTeam) {
@@ -2158,15 +2509,22 @@ function handleTacticalClick(cell) {
             pollActionEvents(0);
         }
     } else if (campAction === "fortify") {
-        const ok = Module._cmd_fortify_cell(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Fortificacion aplicada."
-            : "Seleccione una celda H propia o una nacion enemiga adyacente (30 sum. por celda).";
-    } else if (campAction === "aa") {
-        const ok = Module._cmd_build_aa(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Bateria Antiaerea desplegada."
-            : "Seleccione una celda propia sin AA (requiere 45 suministros).";
+        if (!campOriginCell) {
+            if (Module._get_cell_team(cell.x, cell.y) === pTeam) {
+                campOriginCell = cell;
+                hint.textContent = `Inicio de linea fortificada en (${cell.x}, ${cell.y}). Seleccione el extremo final (max 7 celdas, 120t).`;
+            } else {
+                hint.textContent = "Seleccione primero una celda propia para iniciar la linea fortificada.";
+            }
+        } else {
+            const ok = Module._cmd_build_fortify_line(campOriginCell.x, campOriginCell.y, cell.x, cell.y, pTeam) === 1;
+            hint.textContent = ok
+                ? "Linea fortificada temporal (120t) desplegada."
+                : "No se pudo fortificar (verifique celdas H propias sin desorganizar, suministros y enfriamiento).";
+            campOriginCell = null;
+            setUpgradePanelOpen(false);
+            pollActionEvents(0);
+        }
     } else if (campAction === "invade") {
         if (!campOriginCell) {
             if (Module._get_cell_team(cell.x, cell.y) === pTeam) {
@@ -2184,13 +2542,20 @@ function handleTacticalClick(cell) {
             campOriginCell = null;
             setUpgradePanelOpen(false);
         }
-    } else if (campAction === "scorch") {
-        const ok = Module._cmd_scorched_earth(cell.x, cell.y, pTeam);
-        hint.textContent = ok
-            ? "Tierra arrasada aplicada en cruz de 5 celdas durante 35 ticks."
-            : "Seleccione una celda propia (requiere 20 suministros y enfriamiento listo).";
     } else if (campAction === "produce") {
-        if (!campOriginCell) {
+        const toHangar = document.getElementById("chkToHangar")?.checked;
+        if (toHangar && Module._cmd_queue_hangar_production) {
+            if (Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
+                const uType = Number(document.getElementById("selCampUnitType").value);
+                const ok = Module._cmd_queue_hangar_production(cell.x, cell.y, uType) === 1;
+                hint.textContent = ok
+                    ? "Unidad en produccion hacia el Hangar Nacional."
+                    : "No se pudo producir (hangar lleno de 4, ciudad ocupada, tanque sin investigar o faltan suministros).";
+                setUpgradePanelOpen(false);
+            } else {
+                hint.textContent = "Haga clic sobre una Ciudad propia (dorada) para fabricar hacia el Hangar.";
+            }
+        } else if (!campOriginCell) {
             if (Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
                 campOriginCell = cell;
                 hint.textContent = `Ciudad (${cell.x}, ${cell.y}) seleccionada. Haga clic en la celda objetivo.`;
@@ -2304,6 +2669,14 @@ function checkTacticalEndUI() {
 
     if (st === 1) {
         const lvl = Module._get_campaign_level();
+        if (lvl >= 1 && lvl <= 4) {
+            try {
+                const prog = Object.assign({ unlocked: 1, completed: [], skipped: [] }, JSON.parse(localStorage.getItem("ca_campaign_progress_v1") || "{}"));
+                if (!prog.completed.includes(lvl)) prog.completed.push(lvl);
+                prog.unlocked = Math.max(Number(prog.unlocked) || 1, Math.min(4, lvl + 1));
+                localStorage.setItem("ca_campaign_progress_v1", JSON.stringify(prog));
+            } catch (_) {}
+        }
         document.getElementById("lblEndTitle").textContent = lvl >= 4 ? "Campana Completada" : `Nivel ${lvl} Superado`;
         document.getElementById("lblEndDesc").textContent =
             "Seleccione una mejora permanente para su nacion antes de continuar al siguiente escenario.";
@@ -2400,6 +2773,7 @@ canvas.addEventListener("mousemove", (evt) => {
     if (isPanning) {
         camPanX = panStartCam.x + (sx - panStartScreen.x);
         camPanY = panStartCam.y + (sy - panStartScreen.y);
+        positionCityPopup();
         renderAll();
         return;
     }
@@ -2550,8 +2924,8 @@ window.addEventListener("keydown", (evt) => {
         const kl = evt.key.toLowerCase();
         if (kl === "q") { setPlayerPosture(0); return; }
         if (kl === "w") { setPlayerPosture(1); return; }
-        if (evt.key >= "1" && evt.key <= "5") {
-            const map = ["directed", "invade", "produce", "road", "city"];
+        if (evt.key >= "1" && evt.key <= "6") {
+            const map = ["directed", "invade", "produce", "road", "city", "fortify"];
             setTacticalAction(map[Number(evt.key) - 1]);
             return;
         }
@@ -2763,6 +3137,17 @@ function setupUIListeners() {
                 const parsed = JSON.parse(e.target.result);
                 if (parsed && parsed.width && parsed.height && Array.isArray(parsed.rle)) {
                     loadSerializedWorld(parsed);
+                } else if (parsed && parsed.width && parsed.height && Array.isArray(parsed.cells)) {
+                    stopSimulation();
+                    Module._init_blank_map(parsed.width, parsed.height);
+                    let maxTeam = 1;
+                    for (const c of parsed.cells) { if (c[3] > maxTeam) maxTeam = c[3]; }
+                    if (Module._ensure_team_exists) Module._ensure_team_exists(maxTeam);
+                    Module._begin_edit_transaction();
+                    for (const c of parsed.cells) Module._set_cell_exact(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                    Module._commit_edit_transaction();
+                    telemetryHistory = [];
+                    refreshTeamSelectors(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
                 }
             } catch (_) {
                 alert("Formato de archivo .caworld.json no valido.");
@@ -2863,8 +3248,6 @@ function setupUIListeners() {
     });
 
     // Navegacion de modos
-    document.getElementById("btnStartCampaign").addEventListener("click", () => startCampaignLevelUI(1));
-    document.getElementById("btnStartSandbox").addEventListener("click", enterSandboxModeUI);
     document.getElementById("btnStartSurvival").addEventListener("click", () => startSurvivalUI());
     document.getElementById("btnRandomSeed").addEventListener("click", () => {
         const rnd = Math.floor(Math.random() * 899999) + 100000;
@@ -2872,11 +3255,15 @@ function setupUIListeners() {
     });
     document.getElementById("btnBackMenu").addEventListener("click", () => {
         stopSimulation();
+        if (Module._reset_player_upgrades) Module._reset_player_upgrades();
+        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
         setAppMode("menu");
         document.getElementById("mainMenuModal").classList.remove("hidden");
     });
     document.getElementById("btnEndBackMenu").addEventListener("click", () => {
         stopSimulation();
+        if (Module._reset_player_upgrades) Module._reset_player_upgrades();
+        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
         setAppMode("menu");
         document.getElementById("endGameModal").classList.add("hidden");
         document.getElementById("mainMenuModal").classList.remove("hidden");
@@ -2903,6 +3290,63 @@ function setupUIListeners() {
             pollActionEvents(0);
             refreshTacticalHUD();
             renderAll();
+        }
+    });
+    document.getElementById("btnRescueOp")?.addEventListener("click", () => {
+        if (Module._cmd_rescue_operation && Module._cmd_rescue_operation(getPlayerTeamId()) === 1) {
+            setUpgradePanelOpen(false);
+            document.getElementById("lblCampActionHint").textContent = "Operacion de Rescate ejecutada: colapso cancelado y +45% de Cohesion.";
+            pollActionEvents(0);
+            refreshTacticalHUD();
+            renderAll();
+        }
+    });
+    document.getElementById("btnUpgradeHangar")?.addEventListener("click", () => {
+        if (Module._cmd_upgrade_hangar && Module._cmd_upgrade_hangar() === 1) {
+            setUpgradePanelOpen(false);
+            document.getElementById("lblCampActionHint").textContent = `Hangar urbano ampliado a nivel ${Module._get_hangar_level()} por ciudad.`;
+            pollActionEvents(0);
+            refreshTacticalHUD();
+            renderAll();
+        }
+    });
+    document.getElementById("btnDemobilize")?.addEventListener("click", () => {
+        if (Module._cmd_emergency_demobilize && Module._cmd_emergency_demobilize(getPlayerTeamId()) === 1) {
+            setUpgradePanelOpen(false);
+            document.getElementById("lblCampActionHint").textContent = "Desmovilizacion ejecutada: tropas interiores licenciadas y suministros recuperados.";
+            pollActionEvents(0);
+            refreshTacticalHUD();
+            renderAll();
+        }
+    });
+    document.getElementById("btnRequisition")?.addEventListener("click", () => {
+        if (Module._cmd_national_requisition && Module._cmd_national_requisition(getPlayerTeamId()) === 1) {
+            setUpgradePanelOpen(false);
+            document.getElementById("lblCampActionHint").textContent = "Requisa Nacional aplicada: +160 suministros a cambio de -15% de Cohesion.";
+            pollActionEvents(0);
+            refreshTacticalHUD();
+            renderAll();
+        }
+    });
+    document.getElementById("btnToggleAutoCity")?.addEventListener("click", () => {
+        if (!Module._set_player_auto_city || !Module._get_player_auto_city) return;
+        const next = Module._get_player_auto_city() === 1 ? 0 : 1;
+        Module._set_player_auto_city(next);
+        document.getElementById("lblCampActionHint").textContent = next
+            ? "Auto-Ciudad activada: fundara ciudades automaticamente si la cola esta vacia y hay >150 sum."
+            : "Auto-Ciudad desactivada.";
+        refreshTacticalHUD();
+    });
+    document.getElementById("btnLaunchHangarAll")?.addEventListener("click", () => {
+        if (Module._cmd_launch_hangar_all) {
+            const n = Module._cmd_launch_hangar_all();
+            if (n > 0) {
+                selectedHangarSlot = -1;
+                document.getElementById("lblCampActionHint").textContent = `Ataque sincronizado: ${n} unidad(es) lanzadas desde el Hangar.`;
+                pollActionEvents(0);
+                refreshTacticalHUD();
+                renderAll();
+            }
         }
     });
     document.getElementById("btnReinforceBorders").addEventListener("click", () => {
@@ -3122,42 +3566,8 @@ Module.onRuntimeInitialized = () => {
         }
     }
 
-    function captureMapSnapshot() {
-        const w = Module._get_width(), h = Module._get_height();
-        const cells = [];
-        for (let y = 0; y < h; y++) {
-            for (let x = 0; x < w; x++) {
-                const t = Module._get_cell_terrain(x, y);
-                const tm = Module._get_cell_team(x, y);
-                const tr = Module._get_cell_troops_fp(x, y);
-                const gf = Module._get_cell_growth_factor(x, y);
-                const fd = Module._get_cell_flow_dir(x, y);
-                if (t !== 0 || tm !== 0 || tr !== 0 || gf !== 64 || fd !== 0) {
-                    cells.push([x, y, t, tm, tr, gf, fd]);
-                }
-            }
-        }
-        return { format: "caworld-snapshot-v1", width: w, height: h, cells };
-    }
-
-    function applyMapSnapshot(snap) {
-        if (!snap || !snap.width || !snap.height || !Array.isArray(snap.cells)) return false;
-        Module._init_blank_map(snap.width, snap.height);
-        let maxTeam = 1;
-        for (const c of snap.cells) { if (c[3] > maxTeam) maxTeam = c[3]; }
-        if (Module._ensure_team_exists) Module._ensure_team_exists(maxTeam);
-        for (const c of snap.cells) {
-            Module._set_cell_exact(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
-        }
-        if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
-        if (typeof resizeCanvas === "function") resizeCanvas();
-        if (typeof resetCamera === "function") resetCamera();
-        if (typeof renderAll === "function") renderAll();
-        return true;
-    }
-
     function downloadCurrentMap() {
-        const snap = captureMapSnapshot();
+        const snap = serializeCurrentWorld();
         const blob = new Blob([JSON.stringify(snap)], { type: "application/json" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -3166,6 +3576,14 @@ Module.onRuntimeInitialized = () => {
     }
 
     function renderCampaignGrid() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(CAMP_PROG_KEY) || "{}");
+            if (parsed && typeof parsed === "object") {
+                campProg.unlocked = Number(parsed.unlocked) || 1;
+                campProg.completed = Array.isArray(parsed.completed) ? parsed.completed : [];
+                campProg.skipped = Array.isArray(parsed.skipped) ? parsed.skipped : [];
+            }
+        } catch {}
         const grid = document.getElementById("dcCampaignGrid");
         if (!grid) return;
         grid.innerHTML = "";
@@ -3228,7 +3646,7 @@ Module.onRuntimeInitialized = () => {
 
         document.getElementById("btnSbPlayCurrent").onclick = () => {
             if (typeof stopSimulation === "function") stopSimulation();
-            sandboxBackupSnap = captureMapSnapshot();
+            sandboxBackupSnap = serializeCurrentWorld();
             playingFromSandbox = true;
             Module._start_campaign_from_current(1, 0);
             if (typeof setAppMode === "function") setAppMode("campaign");
@@ -3244,16 +3662,24 @@ Module.onRuntimeInitialized = () => {
         document.getElementById("btnSbLoadCamp").onclick = () => {
             if (typeof stopSimulation === "function") stopSimulation();
             Module._sandbox_load_campaign(Number(document.getElementById("selSbCampLv").value));
+            telemetryHistory = [];
+            if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
             if (typeof resizeCanvas === "function") resizeCanvas();
             if (typeof resetCamera === "function") resetCamera();
+            if (typeof recordTelemetryPoint === "function") recordTelemetryPoint();
+            if (typeof renderTimelineTree === "function") renderTimelineTree();
             if (typeof renderAll === "function") renderAll();
         };
         document.getElementById("btnSbLoadSurv").onclick = () => {
             if (typeof stopSimulation === "function") stopSimulation();
             const s = (Number(document.getElementById("inpSbSurvSeed").value) >>> 0) || 2026;
             Module._sandbox_load_survival(s);
+            telemetryHistory = [];
+            if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
             if (typeof resizeCanvas === "function") resizeCanvas();
             if (typeof resetCamera === "function") resetCamera();
+            if (typeof recordTelemetryPoint === "function") recordTelemetryPoint();
+            if (typeof renderTimelineTree === "function") renderTimelineTree();
             if (typeof renderAll === "function") renderAll();
         };
         document.getElementById("btnSbSaveSnap").onclick = downloadCurrentMap;
@@ -3265,7 +3691,11 @@ Module.onRuntimeInitialized = () => {
                 try {
                     const data = JSON.parse(await inp.files[0].text());
                     if (typeof stopSimulation === "function") stopSimulation();
-                    applyMapSnapshot(data);
+                    if (data && Array.isArray(data.rle) && typeof loadSerializedWorld === "function") {
+                        loadSerializedWorld(data);
+                    } else {
+                        loadSerializedWorld(data);
+                    }
                 } catch (err) {
                     console.error("Error importando mapa:", err);
                 }
@@ -3308,6 +3738,30 @@ Module.onRuntimeInitialized = () => {
             document.getElementById("btnBackToSandbox")?.classList.add("hidden");
         });
         document.getElementById("btnMenuOpenSandbox")?.addEventListener("click", launchSandboxSafe);
+        document.getElementById("btnMenuOpenTutorial")?.addEventListener("click", () => {
+            stopMenuDemo();
+            hideAllMenuModals();
+            playingFromSandbox = false;
+            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+            if (typeof stopSimulation === "function") stopSimulation();
+            if (typeof setAppMode === "function") setAppMode("campaign");
+            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Tutorial Interactivo";
+            const objEl = document.getElementById("lblObjectiveSummary");
+            if (objEl) objEl.textContent = "Tutorial Interactivo (Nivel 0): completa las 5 fases y captura la capital enemiga.";
+            if (Module._init_tutorial) Module._init_tutorial();
+            if (typeof lastAffordableMask !== "undefined") lastAffordableMask = 0;
+            if (typeof resetActionFeedback === "function") resetActionFeedback();
+            if (typeof setTacticalAction === "function") setTacticalAction("directed");
+            if (typeof resizeCanvas === "function") resizeCanvas();
+            if (typeof resetCamera === "function") resetCamera();
+            if (typeof renderAll === "function") renderAll();
+        });
+        document.getElementById("btnTutorialNext")?.addEventListener("click", () => {
+            if (Module._get_tutorial_phase && Module._set_tutorial_phase) {
+                const cur = Module._get_tutorial_phase();
+                if (cur > 0 && cur < 5) { Module._set_tutorial_phase(cur + 1); renderAll(); }
+            }
+        });
         document.getElementById("btnMenuOpenGuide")?.addEventListener("click", () => {
             hideAllMenuModals();
             gm?.classList.remove("hidden");
@@ -3333,7 +3787,7 @@ Module.onRuntimeInitialized = () => {
             document.getElementById("btnBackToSandbox").classList.add("hidden");
             if (typeof setAppMode === "function") setAppMode("sandbox");
             if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Sandbox";
-            if (sandboxBackupSnap) applyMapSnapshot(sandboxBackupSnap);
+            if (sandboxBackupSnap) loadSerializedWorld(sandboxBackupSnap);
         });
 
         injectSandboxBridgeUI();
