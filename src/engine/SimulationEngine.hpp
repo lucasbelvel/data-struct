@@ -1433,13 +1433,19 @@ private:
         int jitter = static_cast<int>((h >> 24) & 15) - 7;
 
         if (el == 0) {
+            auto h2 = [](int ix, int iy) -> int {
+                uint32_t v = static_cast<uint32_t>(ix * 374761393 + iy * 668265263) ^ 0x9E3779B9u;
+                v = (v ^ (v >> 13)) * 1274126177u;
+                return static_cast<int>((v >> 16) & 255);
+            };
             int gx = x >> 3, gy = y >> 3;
-            uint32_t nh = static_cast<uint32_t>(gx * 1597334677 + gy * 3812015801u);
-            nh = (nh ^ (nh >> 15)) * 2246822519u;
-            int band = static_cast<int>((nh >> 24) & 255);
-            if (band < 120) el = static_cast<uint8_t>(28 + (band * 86) / 120);
-            else if (band < 215) el = static_cast<uint8_t>(126 + ((band - 120) * 70) / 95);
-            else el = static_cast<uint8_t>(204 + ((band - 215) * 48) / 40);
+            int fx = x & 7, fy = y & 7;
+            int v00 = h2(gx, gy), v10 = h2(gx + 1, gy);
+            int v01 = h2(gx, gy + 1), v11 = h2(gx + 1, gy + 1);
+            int top = v00 + (((v10 - v00) * fx) >> 3);
+            int bot = v01 + (((v11 - v01) * fx) >> 3);
+            int n = top + (((bot - top) * fy) >> 3);
+            el = static_cast<uint8_t>(26 + ((n * 62) >> 8));
         }
 
         int r = 42, g = 58, b = 70;
@@ -2917,11 +2923,24 @@ private:
                 int cx = wx + (r * (width / 2 - wx)) / 24;
                 int cy = wy + (r * (height / 2 - wy)) / 24;
                 if (inBounds(cx, cy) && rules.terrain[hotTerrain[index(cx, cy)]].isColonizable != 0) {
-                    int enemies = survivalNationCount > 1 ? (survivalNationCount - 1) : 1;
-                    uint16_t waveTeam = static_cast<uint16_t>(2 + ((survivalWave - 1) % enemies));
-                    if (waveTeam < teamConfigs.size() && teamConfigs[waveTeam].active) {
-                        applyBeachheadAssault(cx, cy, waveTeam, FP_ONE * (4 + survivalWave * 2), UNIT_TANK, -1, -1);
+                    uint16_t enemyPool[32];
+                    int enemyCnt = 0;
+                    for (int t = 1; t < teamConfigs.size() && enemyCnt < 32; ++t) {
+                        if (t != playerTeamId && teamConfigs[t].active) {
+                            enemyPool[enemyCnt++] = static_cast<uint16_t>(t);
+                        }
                     }
+                    uint16_t waveTeam = 0;
+                    if (enemyCnt > 0) {
+                        waveTeam = enemyPool[(survivalWave - 1) % enemyCnt];
+                    } else {
+                        waveTeam = (playerTeamId == 1) ? 2 : 1;
+                        ensureTeamExists(waveTeam);
+                        teamConfigs[waveTeam].active = true;
+                        teamConfigs[waveTeam].isAI = true;
+                        teamConfigs[waveTeam].autoCityFounding = true;
+                    }
+                    applyBeachheadAssault(cx, cy, waveTeam, FP_ONE * (4 + survivalWave * 2), UNIT_TANK, -1, -1);
                     break;
                 }
             }
@@ -4043,7 +4062,133 @@ public:
         return 1;
     }
 
-    void loadSurvivalIsland(uint32_t seed, int islandNum, bool preservePlayerProgress) {
+    int startSurvivalFromCurrentMap(int chosenPlayerTeam) {
+        chunksDirty = true;
+        topologyDirty = true;
+        computeTopologyAndTelemetry(false);
+
+        if (chosenPlayerTeam <= 0 || chosenPlayerTeam >= teamConfigs.size() ||
+            !teamConfigs[chosenPlayerTeam].active || teamAreas[chosenPlayerTeam] <= 0) {
+            return 0;
+        }
+
+        gameMode = MODE_SURVIVAL;
+        campaignLevel = 0;
+        campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
+        playerTeamId = chosenPlayerTeam;
+        currentTick = 0;
+        survivalWave = 0;
+        survivalIsland = 1;
+        mobileUnits.clear();
+        cityProductions.clear();
+        playerOrderQueue.clear();
+        tacticalOrderQueue.clear();
+        queuedOrdersExportBuf.clear();
+        actionEventCount = 0;
+        resetPlayerUpgrades();
+        playerAutoCity = false;
+        for (int t = 1; t < teamConfigs.size(); ++t) {
+            if (t < teamOffensives.size()) teamOffensives[t] = OffensiveOrder();
+            if (t < teamExperienceFP.size()) teamExperienceFP[t] = 0;
+            if (t < teamRearAlerts.size()) teamRearAlerts[t] = RearAlert();
+            if (t < teamPostures.size()) teamPostures[t] = (t == playerTeamId) ? 0 : 1;
+            if (t < teamPlaneResearched.size()) teamPlaneResearched[t] = 0;
+            if (t < teamArtilleryResearched.size()) teamArtilleryResearched[t] = 0;
+            if (t < teamTankResearched.size()) teamTankResearched[t] = 0;
+            if (t < teamTankCooldown.size()) teamTankCooldown[t] = 0;
+            if (t < teamCohesionFP.size()) teamCohesionFP[t] = FP_ONE * 100;
+            if (t < teamCollapseTicks.size()) teamCollapseTicks[t] = 0;
+            if (t < teamBreakthroughTicks.size()) teamBreakthroughTicks[t] = 0;
+            if (t < teamRescueCooldown.size()) teamRescueCooldown[t] = 0;
+            if (t < teamDemobCooldown.size()) teamDemobCooldown[t] = 0;
+            if (t < teamReqCooldown.size()) teamReqCooldown[t] = 0;
+        }
+        cityHangars.clear(); hangarExportBuf.clear();
+        for (int ci = 0; ci < teamActionCooldowns.size(); ++ci) teamActionCooldowns[ci] = 0;
+
+        rules.cityMinNationArea = 16;
+        rules.cityMinGroupCells = 3;
+
+        int activeWithArea = 0;
+        int enemyActive = 0;
+        for (int t = 1; t < teamConfigs.size(); ++t) {
+            if (!teamConfigs[t].active || teamAreas[t] <= 0) {
+                teamConfigs[t].active = false;
+                continue;
+            }
+            ++activeWithArea;
+            teamConfigs[t].maxAreaLimit = 0;
+            teamConfigs[t].expansionFrictionFP = 128;
+            teamConfigs[t].troopRegenFP = 384;
+            teamTreasuryFP[t] = (t == playerTeamId) ? (FP_ONE * 70) : (FP_ONE * 60);
+
+            if (t == playerTeamId) {
+                teamConfigs[t].isAI = false;
+                teamConfigs[t].autoCityFounding = false;
+            } else {
+                ++enemyActive;
+                teamConfigs[t].isAI = true;
+                teamConfigs[t].aiArchetype = ((t - 1) % 3) + 1;
+                teamConfigs[t].autoCityFounding = true;
+            }
+
+            if (teamCityCounts[t] == 0) {
+                int bestNation = -1, bestSize = -1;
+                for (int n = 1; n <= totalNations; ++n) {
+                    if (nationTeams[n] == static_cast<uint16_t>(t) && nationSizes[n] > bestSize) {
+                        bestSize = nationSizes[n]; bestNation = n;
+                    }
+                }
+                if (bestNation > 0) {
+                    int cx = static_cast<int>(nationCentroidX[bestNation]);
+                    int cy = static_cast<int>(nationCentroidY[bestNation]);
+                    int bestIdx = -1, bestDist = 0x7FFFFFFF;
+                    int total = width * height;
+                    for (int i = 0; i < total; ++i) {
+                        if (hotNationId[i] == bestNation) {
+                            int dist = absInt((i % width) - cx) + absInt((i / width) - cy);
+                            if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                        }
+                    }
+                    if (bestIdx >= 0) {
+                        currentGrid[bestIdx].terrain = TERRAIN_C;
+                        currentGrid[bestIdx].col.cityCollapseTimer = 0;
+                        if (currentGrid[bestIdx].col.localTroopsFP < FP_ONE * 6) {
+                            currentGrid[bestIdx].col.localTroopsFP = FP_ONE * 6;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (enemyActive == 0) {
+            uint16_t waveEnemy = (playerTeamId == 1) ? 2 : 1;
+            ensureTeamExists(waveEnemy);
+            teamConfigs[waveEnemy].active = true;
+            teamConfigs[waveEnemy].isAI = true;
+            teamConfigs[waveEnemy].autoCityFounding = true;
+            teamConfigs[waveEnemy].maxAreaLimit = 0;
+            teamConfigs[waveEnemy].expansionFrictionFP = 128;
+            teamConfigs[waveEnemy].troopRegenFP = 384;
+            teamTreasuryFP[waveEnemy] = FP_ONE * 60;
+            ++activeWithArea;
+        }
+
+        survivalNationCount = activeWithArea < 2 ? 2 : activeWithArea;
+        applyPlayerUpgradesToTeam(static_cast<uint16_t>(playerTeamId));
+        chunksDirty = true;
+        topologyDirty = true;
+        computeTopologyAndTelemetry(false);
+        rebuildActiveSet();
+        rebuildExportBuffers();
+        updateAllVisuals();
+        return 1;
+    }
+
+    void loadSurvivalIsland(uint32_t seed, int islandNum, bool preservePlayerProgress,
+                            int customW = 0, int customH = 0, int customFoci = -1, float customFocusScale = 1.0f) {
         bool savedPlaneRes = preservePlayerProgress && isUnitResearched(1, UNIT_PLANE);
         bool savedArtyRes  = preservePlayerProgress && isUnitResearched(1, UNIT_ARTILLERY);
         bool savedTankRes  = preservePlayerProgress && isUnitResearched(1, UNIT_TANK);
@@ -4069,12 +4214,12 @@ public:
             return rng;
         };
 
-        // Tamano progresivo de la isla
         int mapDim = 64 + (survivalIsland - 1) * 8;
         if (mapDim > 112) mapDim = 112;
-        int w = mapDim, h = mapDim;
+        int w = (customW >= 24 && customW <= 400) ? customW : mapDim;
+        int h = (customH >= 24 && customH <= 400) ? customH : mapDim;
+        int minDim = w < h ? w : h;
 
-        // Cantidad de naciones (2 en islas 1-2; distribucion de campana hasta 5 desde isla 3+)
         if (survivalIsland <= 2) {
             survivalNationCount = 2;
         } else {
@@ -4112,7 +4257,6 @@ public:
             setUnitResearched(1, UNIT_TANK, savedTankRes);
         }
 
-        // Paleta de colores: jugador siempre azul, enemigos aleatorios distintos de azul
         teamConfigs[1].colorRGBA = packRGBA(37, 99, 235);
         static const uint32_t ENEMY_PALETTE[8] = {
             packRGBA(220, 38, 38),
@@ -4176,41 +4320,140 @@ public:
             return top + (((bot - top) * fy) >> shift);
         };
 
-        int numFoci = 1 + static_cast<int>(xorshift() % 4);
-        int fx[4], fy[4], fr[4];
-        int baseR = ((numFoci <= 1) ? 20 : (numFoci == 2 ? 15 : (numFoci == 3 ? 13 : 11))) * w / 64;
-        int margin = w / 6;
-        fx[0] = w / 2 + static_cast<int>(xorshift() % 9) - 4;
-        fy[0] = h / 2 + static_cast<int>(xorshift() % 9) - 4;
-        fr[0] = baseR;
-        for (int f = 1; f < numFoci; ++f) {
-            int parent = static_cast<int>(xorshift() % f);
-            int ang = static_cast<int>(xorshift() & 7);
-            static const int ADX[8] = { 10, 7, 0, -7, -10, -7, 0, 7 };
-            static const int ADY[8] = { 0, 7, 10, 7, 0, -7, -10, -7 };
-            int dist = baseR + static_cast<int>(xorshift() % 5) - 2;
-            fx[f] = fx[parent] + (ADX[ang] * dist) / 10;
-            fy[f] = fy[parent] + (ADY[ang] * dist) / 10;
-            if (fx[f] < margin) fx[f] = margin; if (fx[f] > w - margin - 1) fx[f] = w - margin - 1;
-            if (fy[f] < margin) fy[f] = margin; if (fy[f] > h - margin - 1) fy[f] = h - margin - 1;
-            fr[f] = baseR;
+        bool sandboxArchipelago = (customFoci >= 0);
+        int numFoci = sandboxArchipelago ? (customFoci > 16 ? 16 : customFoci) : (1 + static_cast<int>(xorshift() % 4));
+        float fScale = customFocusScale;
+        if (fScale < 0.25f) fScale = 0.25f;
+        if (fScale > 3.0f) fScale = 3.0f;
+
+        int fx[16], fy[16], fr[16];
+        int baseRef = 11;
+        if (sandboxArchipelago) {
+            if (numFoci <= 1) baseRef = 18;
+            else if (numFoci == 2) baseRef = 13;
+            else if (numFoci == 3) baseRef = 11;
+            else if (numFoci == 4) baseRef = 9;
+            else if (numFoci <= 8) baseRef = 8;
+            else baseRef = 6;
+        } else {
+            baseRef = (numFoci <= 1) ? 20 : (numFoci == 2 ? 15 : (numFoci == 3 ? 13 : 11));
+        }
+        int baseR = (baseRef * minDim) / 64;
+        if (baseR < 4) baseR = 4;
+        int scaledR = static_cast<int>(static_cast<float>(baseR) * fScale + 0.5f);
+        if (scaledR < 3) scaledR = 3;
+
+        if (numFoci > 0) {
+            if (sandboxArchipelago) {
+                int marginX = (scaledR * 2) / 3 + 3;
+                int marginY = (scaledR * 2) / 3 + 3;
+                if (marginX > w / 5) marginX = w / 5;
+                if (marginY > h / 5) marginY = h / 5;
+                if (marginX < 5) marginX = 5;
+                if (marginY < 5) marginY = 5;
+                int spanX = w - 2 * marginX; if (spanX < 1) spanX = 1;
+                int spanY = h - 2 * marginY; if (spanY < 1) spanY = 1;
+
+                if (numFoci == 1) {
+                    fx[0] = w / 2 + static_cast<int>(xorshift() % 9) - 4;
+                    fy[0] = h / 2 + static_cast<int>(xorshift() % 9) - 4;
+                    fr[0] = scaledR;
+                } else {
+                    fx[0] = marginX + static_cast<int>(xorshift() % static_cast<uint32_t>(spanX));
+                    fy[0] = marginY + static_cast<int>(xorshift() % static_cast<uint32_t>(spanY));
+                    fr[0] = scaledR;
+                    for (int f = 1; f < numFoci; ++f) {
+                        int bestX = fx[0], bestY = fy[0];
+                        int64_t bestMinD2 = -1;
+                        for (int c = 0; c < 32; ++c) {
+                            int cx = marginX + static_cast<int>(xorshift() % static_cast<uint32_t>(spanX));
+                            int cy = marginY + static_cast<int>(xorshift() % static_cast<uint32_t>(spanY));
+                            int64_t minD2 = 0x7FFFFFFFFFFFFFFFLL;
+                            for (int j = 0; j < f; ++j) {
+                                int64_t ddx = cx - fx[j], ddy = cy - fy[j];
+                                int64_t d2 = ddx * ddx + ddy * ddy;
+                                if (d2 < minD2) minD2 = d2;
+                            }
+                            if (minD2 > bestMinD2) {
+                                bestMinD2 = minD2;
+                                bestX = cx;
+                                bestY = cy;
+                            }
+                        }
+                        fx[f] = bestX;
+                        fy[f] = bestY;
+                        fr[f] = scaledR;
+                    }
+                }
+            } else {
+                int marginX = w / 6; if (marginX < 4) marginX = 4;
+                int marginY = h / 6; if (marginY < 4) marginY = 4;
+                fx[0] = w / 2 + static_cast<int>(xorshift() % 9) - 4;
+                fy[0] = h / 2 + static_cast<int>(xorshift() % 9) - 4;
+                if (fx[0] < marginX) fx[0] = marginX; if (fx[0] > w - marginX - 1) fx[0] = w - marginX - 1;
+                if (fy[0] < marginY) fy[0] = marginY; if (fy[0] > h - marginY - 1) fy[0] = h - marginY - 1;
+                fr[0] = scaledR;
+                int jitterRange = (baseR / 3) + 3;
+                for (int f = 1; f < numFoci; ++f) {
+                    int parent = static_cast<int>(xorshift() % f);
+                    int ang = static_cast<int>(xorshift() & 7);
+                    static const int ADX[8] = { 10, 7, 0, -7, -10, -7, 0, 7 };
+                    static const int ADY[8] = { 0, 7, 10, 7, 0, -7, -10, -7 };
+                    int dist = baseR + static_cast<int>(xorshift() % static_cast<uint32_t>(jitterRange)) - (jitterRange / 2);
+                    fx[f] = fx[parent] + (ADX[ang] * dist) / 10;
+                    fy[f] = fy[parent] + (ADY[ang] * dist) / 10;
+                    if (fx[f] < marginX) fx[f] = marginX; if (fx[f] > w - marginX - 1) fx[f] = w - marginX - 1;
+                    if (fy[f] < marginY) fy[f] = marginY; if (fy[f] > h - marginY - 1) fy[f] = h - marginY - 1;
+                    fr[f] = scaledR;
+                }
+            }
         }
 
         int total = w * h;
         Core::DynamicArray<uint8_t> landMask(total);
         landMask.resize(total, 0);
+        int infR = (scaledR * 145) / 100;
+        if (infR < 4) infR = 4;
+        int64_t infR2 = static_cast<int64_t>(infR) * infR;
+
         for (int y = 0; y < h; ++y) {
             for (int x = 0; x < w; ++x) {
                 int wx = x + ((valueNoise(x + 17, y + 31, 3) - 128) >> 4);
                 int wy = y + ((valueNoise(x + 53, y + 11, 3) - 128) >> 4);
                 int nBase = (valueNoise(wx, wy, 3) * 3 + valueNoise(wx, wy, 2)) >> 2;
                 int pot = 0;
-                for (int f = 0; f < numFoci; ++f) {
-                    int dx = wx - fx[f], dy = wy - fy[f];
-                    int d2 = dx * dx + dy * dy + 12;
-                    pot += (fr[f] * fr[f] * 110) / d2;
+                if (numFoci == 0) {
+                    int dx = x - w / 2, dy = y - h / 2;
+                    float normR = (static_cast<float>(minDim) / 64.0f) * fScale;
+                    if (normR < 0.25f) normR = 0.25f;
+                    int edgeFall = static_cast<int>(static_cast<float>(dx * dx + dy * dy) / (5.0f * normR * normR));
+                    pot = nBase - edgeFall + 40;
+                } else if (sandboxArchipelago) {
+                    int maxPot = 0, secondPot = 0;
+                    for (int f = 0; f < numFoci; ++f) {
+                        int dx = wx - fx[f], dy = wy - fy[f];
+                        int64_t d2 = static_cast<int64_t>(dx) * dx + static_cast<int64_t>(dy) * dy;
+                        if (d2 < infR2) {
+                            int64_t rem = infR2 - d2;
+                            int64_t ratio = (rem << 10) / infR2;
+                            int fPot = static_cast<int>((ratio * ratio * 245) >> 20);
+                            if (fPot > maxPot) { secondPot = maxPot; maxPot = fPot; }
+                            else if (fPot > secondPot) { secondPot = fPot; }
+                        }
+                    }
+                    int potSum = maxPot + (secondPot >> 2);
+                    if (potSum > 255) potSum = 255;
+                    pot = (potSum * 3 + nBase) >> 2;
+                } else {
+                    int64_t potSum = 0;
+                    for (int f = 0; f < numFoci; ++f) {
+                        int dx = wx - fx[f], dy = wy - fy[f];
+                        int64_t d2 = static_cast<int64_t>(dx) * dx + static_cast<int64_t>(dy) * dy + 12;
+                        potSum += (static_cast<int64_t>(fr[f]) * fr[f] * 110) / d2;
+                    }
+                    if (potSum > 400) potSum = 400;
+                    pot = static_cast<int>((potSum * 3 + nBase) >> 2);
                 }
-                pot = (pot * 3 + nBase) >> 2;
                 int idx = index(x, y);
                 bool inMargin = (x < 3 || x >= w - 3 || y < 3 || y >= h - 3);
                 landMask[idx] = (!inMargin && pot >= 115) ? 1 : 0;
@@ -4250,9 +4493,11 @@ public:
             }
         }
 
-        // Conservar unicamente la componente conexa principal de tierra colonizable
+        // En Survival regular conservar la isla principal; en Sandbox conservar todas las islas validas (>=12 celdas)
         Core::DynamicArray<int> compId(total);
         compId.resize(total, 0);
+        Core::DynamicArray<int> compSizes(32);
+        compSizes.pushBack(0);
         int curComp = 0, bestComp = 0, bestCompSize = 0;
         for (int i = 0; i < total; ++i) {
             if (landMask[i] == 0 || compId[i] != 0) continue;
@@ -4275,20 +4520,36 @@ public:
                     }
                 }
             }
+            compSizes.pushBack(sz);
             if (sz > bestCompSize) { bestCompSize = sz; bestComp = curComp; }
         }
         if (bestComp > 0) {
             for (int i = 0; i < total; ++i) {
-                if (landMask[i] != 0 && compId[i] != bestComp) {
+                if (landMask[i] == 0) continue;
+                int cid = compId[i];
+                bool keep = sandboxArchipelago ? (compSizes[cid] >= 12 || cid == bestComp) : (cid == bestComp);
+                if (!keep) {
                     landMask[i] = 0;
-                    {
-                        bool touchMtn = false;
-                        int cx = i % width, cy = i / width;
-                        for (int d = 0; d < 4; ++d) {
-                            int nx = cx + DX[d], ny = cy + DY[d];
-                            if (inBounds(nx, ny) && mountainMask[index(nx, ny)] > 0) { touchMtn = true; break; }
-                        }
-                        if (touchMtn) mountainMask[i] = 1;
+                    bool touchMtn = false;
+                    int cx = i % width, cy = i / width;
+                    for (int d = 0; d < 4; ++d) {
+                        int nx = cx + DX[d], ny = cy + DY[d];
+                        if (inBounds(nx, ny) && mountainMask[index(nx, ny)] > 0) { touchMtn = true; break; }
+                    }
+                    if (touchMtn) mountainMask[i] = 1;
+                }
+            }
+        }
+
+        // Respaldo minimo si un escalar muy pequeno dejo la isla sin tierra suficiente
+        if (bestCompSize < 25) {
+            int cx = w / 2, cy = h / 2;
+            for (int dy = -4; dy <= 4; ++dy) {
+                for (int dx = -4; dx <= 4; ++dx) {
+                    if (dx * dx + dy * dy <= 18 && inBounds(cx + dx, cy + dy)) {
+                        int idx = index(cx + dx, cy + dy);
+                        landMask[idx] = 1;
+                        mountainMask[idx] = 0;
                     }
                 }
             }
@@ -4356,7 +4617,6 @@ public:
         int spawnIdx[6];
         int spawned = 0;
         if (!landCells.isEmpty()) {
-            // Punto inicial del jugador en tierra firme aleatoria
             spawnIdx[0] = landCells[static_cast<int>(xorshift() % static_cast<uint32_t>(landCells.size()))];
             spawned = 1;
             for (int k = 1; k < survivalNationCount; ++k) {
@@ -5154,8 +5414,8 @@ public:
         ++renderVersion;
     }
 
-    void sandboxLoadSurvival(uint32_t seed) {
-        loadSurvival(seed);
+    void sandboxLoadSurvivalCustom(uint32_t seed, int customW, int customH, int fociCount, float focusScale) {
+        loadSurvivalIsland(seed, 1, false, customW, customH, fociCount, focusScale);
         gameMode = MODE_SANDBOX;
         campaignStatus = CAMP_PLAYING;
         for (int t = 1; t < teamConfigs.size(); ++t) {
@@ -5163,6 +5423,31 @@ public:
             if (t < teamPostures.size()) teamPostures[t] = 1;
         }
         rebuildActiveSet();
+        updateAllVisuals();
+        ++renderVersion;
+    }
+
+    void sandboxLoadSurvival(uint32_t seed) {
+        sandboxLoadSurvivalCustom(seed, 64, 64, -1, 1.0f);
+    }
+
+    void switchCurrentToSandbox() {
+        gameMode = MODE_SANDBOX;
+        campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
+        tacticalOrderQueue.clear();
+        queuedOrdersExportBuf.clear();
+        for (int t = 1; t < teamConfigs.size(); ++t) {
+            teamConfigs[t].isAI = false;
+            if (t < teamPostures.size()) teamPostures[t] = 1;
+        }
+        historyTree.reset(width * height, currentTick);
+        chunksDirty = true;
+        topologyDirty = true;
+        computeTopologyAndTelemetry(false);
+        rebuildActiveSet();
+        rebuildExportBuffers();
         updateAllVisuals();
         ++renderVersion;
     }
@@ -5757,6 +6042,14 @@ public:
     int getCellCityDist(int x, int y) const { if (!inBounds(x, y)) return CITY_DISCONNECTED; int idx = index(x, y); return rules.terrain[hotTerrain[idx]].isColonizable != 0 ? currentGrid[idx].col.cityDist : CITY_DISCONNECTED; }
     int getCellEntrench(int x, int y) const { if (!inBounds(x, y)) return 0; int idx = index(x, y); return rules.terrain[hotTerrain[idx]].isColonizable != 0 ? currentGrid[idx].col.entrenchTicks : 0; }
     int getCellStructure(int x, int y) const { if (!inBounds(x, y)) return 0; int idx = index(x, y); return rules.terrain[hotTerrain[idx]].isColonizable != 0 ? currentGrid[idx].col.structureType : 0; }
+    int getCellElevation(int x, int y) const { return inBounds(x, y) ? static_cast<int>(currentGrid[index(x, y)].col.elevation) : 0; }
+    void setCellElevation(int x, int y, int el) {
+        if (!inBounds(x, y)) return;
+        int idx = index(x, y);
+        currentGrid[idx].col.elevation = static_cast<uint8_t>(el < 0 ? 0 : (el > 255 ? 255 : el));
+        updateCellVisual(idx);
+        ++renderVersion;
+    }
 };
 
 } // namespace Engine

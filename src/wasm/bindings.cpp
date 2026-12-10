@@ -22,6 +22,8 @@ EMSCRIPTEN_KEEPALIVE int get_survival_nation_count() { return g_world.getSurviva
 EMSCRIPTEN_KEEPALIVE uint32_t get_survival_seed() { return g_world.getSurvivalSeed(); }
 EMSCRIPTEN_KEEPALIVE int get_action_cooldown(int teamId, int actionIdx) { return g_world.getActionCooldown(teamId, actionIdx); }
 EMSCRIPTEN_KEEPALIVE int start_campaign_from_current(int playerTeamId, int applyLimits) { return g_world.startCampaignFromCurrentMap(playerTeamId, applyLimits != 0); }
+EMSCRIPTEN_KEEPALIVE int start_survival_from_current(int playerTeamId) { return g_world.startSurvivalFromCurrentMap(playerTeamId); }
+EMSCRIPTEN_KEEPALIVE void switch_current_to_sandbox() { g_world.switchCurrentToSandbox(); }
 EMSCRIPTEN_KEEPALIVE int get_player_team_id() { return g_world.getPlayerTeamId(); }
 EMSCRIPTEN_KEEPALIVE int get_campaign_level() { return g_world.getCampaignLevel(); }
 EMSCRIPTEN_KEEPALIVE int get_campaign_status() { return g_world.getCampaignStatus(); }
@@ -73,6 +75,9 @@ EMSCRIPTEN_KEEPALIVE void set_player_auto_city(int enabled) { g_world.setPlayerA
 EMSCRIPTEN_KEEPALIVE int get_player_auto_city() { return g_world.getPlayerAutoCity() ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE void sandbox_load_campaign(int level) { g_world.sandboxLoadCampaign(level); }
 EMSCRIPTEN_KEEPALIVE void sandbox_load_survival(uint32_t seed) { g_world.sandboxLoadSurvival(seed); }
+EMSCRIPTEN_KEEPALIVE void sandbox_load_survival_custom(uint32_t seed, int w, int h, int fociCount, float focusScale) {
+    g_world.sandboxLoadSurvivalCustom(seed, w, h, fociCount, focusScale);
+}
 
 EMSCRIPTEN_KEEPALIVE float get_team_treasury(int teamId) { return g_world.getTeamTreasury(teamId); }
 EMSCRIPTEN_KEEPALIVE float get_team_income(int teamId) { return g_world.getTeamIncome(teamId); }
@@ -179,5 +184,7 @@ EMSCRIPTEN_KEEPALIVE int get_cell_flow_dir(int x, int y) { return g_world.getCel
 EMSCRIPTEN_KEEPALIVE int get_cell_city_dist(int x, int y) { return g_world.getCellCityDist(x, y); }
 EMSCRIPTEN_KEEPALIVE int get_cell_entrench(int x, int y) { return g_world.getCellEntrench(x, y); }
 EMSCRIPTEN_KEEPALIVE int get_cell_structure(int x, int y) { return g_world.getCellStructure(x, y); }
+EMSCRIPTEN_KEEPALIVE int get_cell_elevation(int x, int y) { return g_world.getCellElevation(x, y); }
+EMSCRIPTEN_KEEPALIVE void set_cell_elevation(int x, int y, int el) { g_world.setCellElevation(x, y, el); }
 
 }

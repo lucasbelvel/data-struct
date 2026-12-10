@@ -59,6 +59,9 @@ let lastUploadedW = 0;
 let lastUploadedH = 0;
 
 let appGameMode = "menu"; // "menu" | "sandbox" | "campaign" | "survival"
+let playingFromSandbox = false;
+let sandboxBackupSnap = null;
+let sandboxTestTeamId = 1;
 let currentSurvivalSeed = 2026;
 let isRunning = false;
 let animFrameId = null;
@@ -1806,13 +1809,14 @@ function serializeCurrentWorld() {
             const troopsFP = Module._get_cell_troops_fp(x, y);
             const growth = Module._get_cell_growth_factor(x, y);
             const flowDir = Module._get_cell_flow_dir(x, y);
-            const key = `${terrain}|${team}|${troopsFP}|${growth}|${flowDir}`;
+            const elev = (terrain === 0 && Module._get_cell_elevation) ? Module._get_cell_elevation(x, y) : 0;
+            const key = `${terrain}|${team}|${troopsFP}|${growth}|${flowDir}|${elev}`;
             if (key === lastKey) {
                 runCount++;
             } else {
                 if (lastTuple) rle.push([runCount, ...lastTuple]);
                 lastKey = key;
-                lastTuple = [terrain, team, troopsFP, growth, flowDir];
+                lastTuple = [terrain, team, troopsFP, growth, flowDir, elev];
                 runCount = 1;
             }
         }
@@ -1846,8 +1850,13 @@ function loadSerializedWorld(data) {
         const troopsFP = run[3] || 1024;
         const growth = run.length > 4 ? run[4] : 64;
         const flowDir = run.length > 5 ? run[5] : 3;
+        const elev = run.length > 6 ? run[6] : 0;
         for (let i = 0; i < count; i++) {
-            Module._set_cell_exact(cellIdx % w, Math.floor(cellIdx / w), terrain, team, troopsFP, growth, flowDir);
+            const gx = cellIdx % w, gy = Math.floor(cellIdx / w);
+            Module._set_cell_exact(gx, gy, terrain, team, troopsFP, growth, flowDir);
+            if (terrain === 0 && elev > 0 && Module._set_cell_elevation) {
+                Module._set_cell_elevation(gx, gy, elev);
+            }
             cellIdx++;
         }
     }
@@ -2565,6 +2574,7 @@ function handleTacticalClick(cell) {
 
 function startCampaignLevelUI(level) {
     stopSimulation();
+    playingFromSandbox = false;
     setAppMode("campaign");
     lblModeBadge.textContent = `Campana · Nivel ${level}`;
     document.getElementById("lblObjectiveSummary").textContent =
@@ -2585,6 +2595,7 @@ function startCampaignLevelUI(level) {
 
 function startSurvivalUI(explicitSeed) {
     stopSimulation();
+    playingFromSandbox = false;
     if (typeof window.stopMenuDemo === "function") window.stopMenuDemo();
     const seedEl = document.getElementById("inpSurvivalSeed");
     const rawSeed = (explicitSeed !== undefined && explicitSeed !== null && typeof explicitSeed !== "object")
@@ -2614,6 +2625,7 @@ function startSurvivalUI(explicitSeed) {
 
 function enterSandboxModeUI() {
     stopSimulation();
+    playingFromSandbox = false;
     setAppMode("sandbox");
     document.getElementById("mainMenuModal").classList.add("hidden");
     document.getElementById("endGameModal").classList.add("hidden");
@@ -2642,14 +2654,21 @@ function checkTacticalEndUI() {
     if (appGameMode === "survival") {
         if (st === 1) {
             stopSimulation();
-            const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
-            document.getElementById("lblEndTitle").textContent = "Isla completada!";
-            document.getElementById("lblEndDesc").textContent =
-                `Has ocupado toda la isla ${isl} y eliminado las fuerzas enemigas en ${Module._get_tick()} ticks. Tus mejoras permanentes se conservaran en la siguiente isla.`;
+            if (playingFromSandbox) {
+                document.getElementById("lblEndTitle").textContent = "Mapa de prueba completado!";
+                document.getElementById("lblEndDesc").textContent =
+                    `Has ocupado todo el mapa de prueba con el Equipo ${pTeam} en ${Module._get_tick()} ticks. Puede volver al editor desde el menu de pausa (Esc).`;
+                if (btnNextIsl) btnNextIsl.style.display = "none";
+            } else {
+                const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
+                document.getElementById("lblEndTitle").textContent = "Isla completada!";
+                document.getElementById("lblEndDesc").textContent =
+                    `Has ocupado toda la isla ${isl} y eliminado las fuerzas enemigas en ${Module._get_tick()} ticks. Tus mejoras permanentes se conservaran en la siguiente isla.`;
+                if (btnNextIsl) btnNextIsl.style.display = "block";
+            }
             upgChoices.style.display = "none";
             btnRetry.style.display = "none";
             survControls.style.display = "none";
-            if (btnNextIsl) btnNextIsl.style.display = "block";
             modal.classList.remove("hidden");
             return;
         }
@@ -2658,14 +2677,15 @@ function checkTacticalEndUI() {
         stopSimulation();
         const waves = Module._get_survival_wave ? Module._get_survival_wave() : 0;
         const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
-        document.getElementById("lblEndTitle").textContent = "Isla Caida";
-        document.getElementById("lblEndDesc").textContent =
-            `Tu nacion ha caido en la isla ${isl} tras resistir ${waves} oleadas durante ${Module._get_tick()} ticks (semilla #${currentSurvivalSeed}).`;
+        document.getElementById("lblEndTitle").textContent = playingFromSandbox ? "Nacion Eliminada en Prueba" : "Isla Caida";
+        document.getElementById("lblEndDesc").textContent = playingFromSandbox
+            ? `El Equipo ${pTeam} ha caido tras ${Module._get_tick()} ticks (${waves} oleadas). Puede regresar al editor Sandbox para ajustar el mapa.`
+            : `Tu nacion ha caido en la isla ${isl} tras resistir ${waves} oleadas durante ${Module._get_tick()} ticks (semilla #${currentSurvivalSeed}).`;
         document.getElementById("inpSurvivalRestartSeed").value = String(currentSurvivalSeed);
         upgChoices.style.display = "none";
         btnRetry.style.display = "none";
         if (btnNextIsl) btnNextIsl.style.display = "none";
-        survControls.style.display = "block";
+        survControls.style.display = playingFromSandbox ? "none" : "block";
         modal.classList.remove("hidden");
         return;
     }
@@ -3218,7 +3238,6 @@ function setupUIListeners() {
     document.getElementById("btnEndBackMenu").addEventListener("click", () => {
         stopSimulation();
         if (Module._reset_player_upgrades) Module._reset_player_upgrades();
-        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
         setAppMode("menu");
         document.getElementById("endGameModal").classList.add("hidden");
         document.getElementById("mainMenuModal").classList.remove("hidden");
@@ -3468,7 +3487,6 @@ Module.onRuntimeInitialized = () => {
         { id: 4, name: "Nivel 4 · Hegemonia Total", desc: "Despliegue completo de escala territorial, operaciones de excedente y contrajuego." }
     ];
 
-    let sandboxBackupSnap = null;
     let menuDemoTimer = null;
     let lastAutosavedTick = -1;
     let lastAutosavedMode = "";
@@ -3500,7 +3518,7 @@ Module.onRuntimeInitialized = () => {
     }
 
     function hideAllMenuModals() {
-        ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal", "guideModal", "endGameModal", "pauseMenuModal"].forEach(id => {
+        ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal", "sandboxPlayModal", "guideModal", "endGameModal", "pauseMenuModal"].forEach(id => {
             document.getElementById(id)?.classList.add("hidden");
         });
     }
@@ -3530,6 +3548,7 @@ Module.onRuntimeInitialized = () => {
 
     function saveAutosaveNow() {
         if (typeof Module === "undefined" || !Module._get_width) return false;
+        if (playingFromSandbox) return false;
         if (appGameMode !== "campaign" && appGameMode !== "survival" && appGameMode !== "sandbox") return false;
         if (Module._get_tutorial_phase && Module._get_tutorial_phase() > 0) return false;
         if (appGameMode !== "sandbox" && Module._get_campaign_status && Module._get_campaign_status() !== 0) return false;
@@ -3617,6 +3636,7 @@ Module.onRuntimeInitialized = () => {
     }
 
     function restoreFromMode(mode) {
+        playingFromSandbox = false;
         const store = readStore();
         const saved = store.sessions?.[mode];
         if (!saved?.meta || !saved?.world) return false;
@@ -3675,7 +3695,11 @@ Module.onRuntimeInitialized = () => {
         setTxt("lblPauseModeTag", lblModeBadge ? lblModeBadge.textContent : appGameMode);
         setTxt("lblPauseTick", `Tick ${tk}`);
         setTxt("lblPauseTerritory", `${pct}% (${area} celdas)`);
-        setTxt("lblPauseAutosaveStatus", `Autoguardado · Ultimo: ${lastSaveClockStr} (Tick ${tk})`);
+        setTxt("lblPauseAutosaveStatus", playingFromSandbox
+            ? `Modo de prueba desde Sandbox (Tick ${tk})`
+            : `Autoguardado · Ultimo: ${lastSaveClockStr} (Tick ${tk})`);
+        const manualSaveBtn = document.getElementById("btnPauseManualSave");
+        if (manualSaveBtn) manualSaveBtn.style.display = playingFromSandbox ? "none" : "inline-flex";
 
         const cohEl = document.getElementById("lblPauseCohesion");
         if (cohEl) {
@@ -3689,6 +3713,8 @@ Module.onRuntimeInitialized = () => {
         }
         const restartBtn = document.getElementById("btnPauseRestart");
         if (restartBtn) restartBtn.style.display = (appGameMode === "campaign" || appGameMode === "survival") ? "flex" : "none";
+        document.getElementById("btnPauseBackSandboxOriginal")?.classList.toggle("hidden", !playingFromSandbox);
+        document.getElementById("btnPauseLoadCurrentToSandbox")?.classList.toggle("hidden", !playingFromSandbox);
     }
 
     function openSystemPauseMenu() {
@@ -3738,7 +3764,6 @@ Module.onRuntimeInitialized = () => {
             `;
             card.querySelector("[data-play]").onclick = () => {
                 stopMenuDemo(); hideAllMenuModals();
-                document.getElementById("btnBackToSandbox")?.classList.add("hidden");
                 startCampaignLevelUI(lv.id);
             };
             card.querySelector("[data-skip]")?.addEventListener("click", () => {
@@ -3751,6 +3776,84 @@ Module.onRuntimeInitialized = () => {
         });
     }
 
+    function startSandboxSurvivalTest(teamId) {
+        stopSimulation();
+        sandboxBackupSnap = serializeCurrentWorld();
+        sandboxTestTeamId = teamId;
+        playingFromSandbox = true;
+        const ok = Module._start_survival_from_current ? Module._start_survival_from_current(teamId) : 0;
+        if (ok !== 1) {
+            playingFromSandbox = false;
+            return;
+        }
+        hideAllMenuModals();
+        setAppMode("survival");
+        lblModeBadge.textContent = `Prueba Survival · Eq.${teamId}`;
+        const objEl = document.getElementById("lblObjectiveSummary");
+        if (objEl) objEl.textContent = `Prueba desde Sandbox (Equipo ${teamId}): conquista todas las celdas habitables y defiende tu territorio.`;
+        lastAffordableMask = 0; lastPermUpgMask = 0;
+        resetActionFeedback(); setTacticalAction("directed"); resizeCanvas(); resetCamera(); stopSimulation(); renderAll();
+    }
+
+    function openSandboxNationPicker() {
+        stopSimulation();
+        const listEl = document.getElementById("sandboxNationList");
+        const modal = document.getElementById("sandboxPlayModal");
+        if (!listEl || !modal) return;
+        listEl.innerHTML = "";
+        const tc = Module._get_team_count();
+        const activeTeams = [];
+        for (let t = 1; t <= tc; t++) {
+            if (Module._is_team_active(t) === 1 && Module._get_team_area(t) > 0) {
+                activeTeams.push(t);
+            }
+        }
+        if (activeTeams.length === 0) {
+            listEl.innerHTML = `<div class="dc-lv-card" style="grid-column:1/-1;"><strong>Sin naciones en el tablero</strong><div class="dc-card-desc">Siembre al menos una nacion con territorio antes de probar el mapa en modo Survival.</div></div>`;
+        } else {
+            activeTeams.forEach(t => {
+                const area = Module._get_team_area(t);
+                const cities = Module._get_team_city_count(t);
+                const troops = Module._get_team_troops(t).toFixed(0);
+                const col = getTeamHexColor(t);
+                const card = document.createElement("div");
+                card.className = "dc-lv-card";
+                card.innerHTML = `
+                    <div class="dc-lv-row"><strong><span class="swatch" style="background:${col}"></span>Equipo ${t}</strong><span class="dc-badge">${area} celdas</span></div>
+                    <div class="dc-card-desc">${cities} ciudades · ${troops} tropas</div>
+                    <button class="primary" data-pick-team="${t}">Controlar Equipo ${t}</button>
+                `;
+                card.querySelector("[data-pick-team]").onclick = () => startSandboxSurvivalTest(t);
+                listEl.appendChild(card);
+            });
+        }
+        modal.classList.remove("hidden");
+    }
+
+    function returnSandboxOriginal() {
+        stopSimulation();
+        playingFromSandbox = false;
+        hideAllMenuModals();
+        setAppMode("sandbox");
+        lblModeBadge.textContent = "Sandbox";
+        if (sandboxBackupSnap) loadSerializedWorld(sandboxBackupSnap);
+    }
+
+    function loadCurrentTestToSandbox() {
+        stopSimulation();
+        playingFromSandbox = false;
+        hideAllMenuModals();
+        if (Module._switch_current_to_sandbox) Module._switch_current_to_sandbox();
+        setAppMode("sandbox");
+        lblModeBadge.textContent = "Sandbox";
+        telemetryHistory = [];
+        refreshTeamSelectors();
+        resizeCanvas();
+        recordTelemetryPoint();
+        renderTimelineTree();
+        renderAll();
+    }
+
     function injectSandboxBridgeUI() {
         const editorTab = document.getElementById("tabEditor");
         if (!editorTab || document.getElementById("sbBridgeBox")) return;
@@ -3758,8 +3861,8 @@ Module.onRuntimeInitialized = () => {
         box.id = "sbBridgeBox";
         box.className = "sb-bridge-box";
         box.innerHTML = `
-            <div class="group-title" style="margin:0;">Puente Tactico y Generadores</div>
-            <button id="btnSbPlayCurrent" class="primary">Jugar este mapa</button>
+            <div class="group-title" style="margin:0;">Prueba en Survival y Mapas</div>
+            <button id="btnSbPlayCurrent" class="primary">Probar mapa en Survival</button>
             <div style="display:flex; gap:6px;">
                 <select id="selSbCampLv" style="flex:1;">
                     <option value="1">Campana Nivel 1</option><option value="2">Campana Nivel 2</option>
@@ -3768,33 +3871,16 @@ Module.onRuntimeInitialized = () => {
                 <button id="btnSbLoadCamp">Cargar</button>
             </div>
             <div style="display:flex; gap:6px;">
-                <input id="inpSbSurvSeed" type="number" value="2026" min="1" style="flex:1;" />
-                <button id="btnSbLoadSurv">Semilla</button>
-            </div>
-            <div style="display:flex; gap:6px;">
                 <button id="btnSbSaveSnap" style="flex:1;">Guardar Mapa</button>
                 <button id="btnSbImportSnap" style="flex:1;">Abrir Mapa</button>
             </div>
         `;
         editorTab.prepend(box);
 
-        document.getElementById("btnSbPlayCurrent").onclick = () => {
-            stopSimulation();
-            sandboxBackupSnap = serializeCurrentWorld();
-            Module._start_campaign_from_current(1, 0);
-            setAppMode("campaign");
-            lblModeBadge.textContent = "Sandbox · Partida";
-            document.getElementById("btnBackToSandbox")?.classList.remove("hidden");
-            resetActionFeedback(); setTacticalAction("directed"); resizeCanvas(); resetCamera(); stopSimulation(); renderAll();
-        };
+        document.getElementById("btnSbPlayCurrent").onclick = openSandboxNationPicker;
         document.getElementById("btnSbLoadCamp").onclick = () => {
             stopSimulation();
             Module._sandbox_load_campaign(Number(document.getElementById("selSbCampLv").value));
-            telemetryHistory = []; refreshTeamSelectors(); resizeCanvas(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
-        };
-        document.getElementById("btnSbLoadSurv").onclick = () => {
-            stopSimulation();
-            Module._sandbox_load_survival((Number(document.getElementById("inpSbSurvSeed").value) >>> 0) || 2026);
             telemetryHistory = []; refreshTeamSelectors(); resizeCanvas(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
         };
         document.getElementById("btnSbSaveSnap").onclick = downloadCurrentMap;
@@ -3825,17 +3911,49 @@ Module.onRuntimeInitialized = () => {
         document.getElementById("btnPauseSaveMap")?.addEventListener("click", downloadCurrentMap);
         document.getElementById("btnPauseRestart")?.addEventListener("click", () => {
             document.getElementById("pauseMenuModal")?.classList.add("hidden");
-            if (appGameMode === "survival") startSurvivalUI(currentSurvivalSeed);
-            else if (appGameMode === "campaign") startCampaignLevelUI(Module._get_campaign_level() || 1);
+            if (playingFromSandbox && sandboxBackupSnap) {
+                loadSerializedWorld(sandboxBackupSnap);
+                startSandboxSurvivalTest(sandboxTestTeamId || 1);
+            } else if (appGameMode === "survival") {
+                startSurvivalUI(currentSurvivalSeed);
+            } else if (appGameMode === "campaign") {
+                startCampaignLevelUI(Module._get_campaign_level() || 1);
+            }
         });
+        document.getElementById("btnPauseBackSandboxOriginal")?.addEventListener("click", returnSandboxOriginal);
+        document.getElementById("btnPauseLoadCurrentToSandbox")?.addEventListener("click", loadCurrentTestToSandbox);
         document.getElementById("btnPauseToMain")?.addEventListener("click", () => {
             stopSimulation();
             saveAutosaveNow();
+            playingFromSandbox = false;
             hideAllMenuModals();
             setAppMode("menu");
             refreshContinueButton();
             document.getElementById("mainMenuModal")?.classList.remove("hidden");
             startMenuDemo();
+        });
+        document.getElementById("btnCloseSandboxPlayModal")?.addEventListener("click", () => {
+            document.getElementById("sandboxPlayModal")?.classList.add("hidden");
+        });
+        document.getElementById("sandboxPlayModal")?.addEventListener("click", (e) => {
+            if (e.target.id === "sandboxPlayModal") document.getElementById("sandboxPlayModal")?.classList.add("hidden");
+        });
+        document.getElementById("btnSbSurvRandSeed")?.addEventListener("click", () => {
+            const rnd = Math.floor(Math.random() * 899999) + 100000;
+            const inp = document.getElementById("inpSbSurvSeed");
+            if (inp) inp.value = String(rnd);
+        });
+        document.getElementById("btnSbLoadSurv")?.addEventListener("click", () => {
+            stopSimulation();
+            const seed = (Number(document.getElementById("inpSbSurvSeed")?.value) >>> 0) || 2026;
+            const w = Math.max(24, Math.min(400, Number(document.getElementById("inpSbSurvW")?.value) || 64));
+            const h = Math.max(24, Math.min(400, Number(document.getElementById("inpSbSurvH")?.value) || 64));
+            const foci = Math.max(0, Math.min(16, Math.round(Number(document.getElementById("inpSbSurvFoci")?.value ?? 3))));
+            const scale = Math.max(0.25, Math.min(3.0, Number(document.getElementById("inpSbSurvScale")?.value) || 1.0));
+            if (Module._sandbox_load_survival_custom) Module._sandbox_load_survival_custom(seed, w, h, foci, scale);
+            else Module._sandbox_load_survival(seed);
+            telemetryHistory = [];
+            refreshTeamSelectors(); resizeCanvas(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
         });
 
         document.getElementById("btnMenuContinue")?.addEventListener("click", (e) => {
@@ -3857,18 +3975,15 @@ Module.onRuntimeInitialized = () => {
         });
         document.getElementById("btnStartSurvival")?.addEventListener("click", () => {
             stopMenuDemo(); hideAllMenuModals();
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
             startSurvivalUI();
         });
         document.getElementById("btnMenuOpenSandbox")?.addEventListener("click", () => {
             stopMenuDemo(); hideAllMenuModals();
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
             enterSandboxModeUI();
             injectSandboxBridgeUI();
         });
         document.getElementById("btnMenuOpenTutorial")?.addEventListener("click", () => {
             stopMenuDemo(); hideAllMenuModals();
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
             stopSimulation(); setAppMode("campaign");
             lblModeBadge.textContent = "Tutorial Interactivo";
             const objEl = document.getElementById("lblObjectiveSummary");
@@ -3896,15 +4011,9 @@ Module.onRuntimeInitialized = () => {
         });
 
         document.getElementById("btnSaveMatchMap")?.addEventListener("click", downloadCurrentMap);
-        document.getElementById("btnBackToSandbox")?.addEventListener("click", () => {
-            stopSimulation();
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-            setAppMode("sandbox");
-            lblModeBadge.textContent = "Sandbox";
-            if (sandboxBackupSnap) loadSerializedWorld(sandboxBackupSnap);
-        });
         document.getElementById("btnEndBackMenu")?.addEventListener("click", () => {
-            clearAutosaveForMode(appGameMode);
+            if (!playingFromSandbox) clearAutosaveForMode(appGameMode);
+            playingFromSandbox = false;
             startMenuDemo();
         });
 
@@ -3920,6 +4029,8 @@ Module.onRuntimeInitialized = () => {
 
         window.addEventListener("keydown", (evt) => {
             if (evt.key !== "Escape") return;
+            const sbModal = document.getElementById("sandboxPlayModal");
+            if (sbModal && !sbModal.classList.contains("hidden")) { sbModal.classList.add("hidden"); return; }
             const guide = document.getElementById("guideModal");
             if (guide && !guide.classList.contains("hidden")) { guide.classList.add("hidden"); return; }
             const pm = document.getElementById("pauseMenuModal");
