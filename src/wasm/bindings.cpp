@@ -15,6 +15,11 @@ EMSCRIPTEN_KEEPALIVE int get_tutorial_phase() { return g_world.getTutorialPhase(
 EMSCRIPTEN_KEEPALIVE void set_tutorial_phase(int p) { g_world.setTutorialPhase(p); }
 EMSCRIPTEN_KEEPALIVE int poll_tutorial_pause() { return g_world.pollTutorialPause(); }
 EMSCRIPTEN_KEEPALIVE void init_survival(uint32_t seed) { g_world.loadSurvival(seed); }
+EMSCRIPTEN_KEEPALIVE void next_survival_island() { g_world.nextSurvivalIsland(); }
+EMSCRIPTEN_KEEPALIVE int get_survival_island() { return g_world.getSurvivalIsland(); }
+EMSCRIPTEN_KEEPALIVE void set_survival_island(int isl) { g_world.setSurvivalIsland(isl); }
+EMSCRIPTEN_KEEPALIVE int get_survival_nation_count() { return g_world.getSurvivalNationCount(); }
+EMSCRIPTEN_KEEPALIVE uint32_t get_survival_seed() { return g_world.getSurvivalSeed(); }
 EMSCRIPTEN_KEEPALIVE int get_action_cooldown(int teamId, int actionIdx) { return g_world.getActionCooldown(teamId, actionIdx); }
 EMSCRIPTEN_KEEPALIVE int start_campaign_from_current(int playerTeamId, int applyLimits) { return g_world.startCampaignFromCurrentMap(playerTeamId, applyLimits != 0); }
 EMSCRIPTEN_KEEPALIVE int get_player_team_id() { return g_world.getPlayerTeamId(); }
@@ -25,6 +30,11 @@ EMSCRIPTEN_KEEPALIVE void apply_campaign_upgrade(int statIdx) { g_world.applyCam
 EMSCRIPTEN_KEEPALIVE int get_upgrade_level(int statIdx) { return g_world.getUpgradeLevel(statIdx); }
 EMSCRIPTEN_KEEPALIVE int get_upgrade_cost(int statIdx) { return g_world.getUpgradeCost(statIdx); }
 EMSCRIPTEN_KEEPALIVE int cmd_buy_upgrade(int statIdx) { return g_world.cmdBuyUpgrade(statIdx) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int get_unit_research_cost(int unitType) { return g_world.getUnitResearchCost(unitType); }
+EMSCRIPTEN_KEEPALIVE int get_unit_research_xp_req(int unitType) { return g_world.getUnitResearchXpReq(unitType); }
+EMSCRIPTEN_KEEPALIVE int is_unit_researched(int teamId, int unitType) { return g_world.isUnitResearched(teamId, unitType) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE void set_unit_researched(int teamId, int unitType, int val) { g_world.setUnitResearched(teamId, unitType, val != 0); }
+EMSCRIPTEN_KEEPALIVE int cmd_research_unit(int teamId, int unitType) { return g_world.cmdResearchUnit(teamId, unitType) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int get_tank_research_cost() { return g_world.getTankResearchCost(); }
 EMSCRIPTEN_KEEPALIVE int get_tank_research_xp_req() { return g_world.getTankResearchXpReq(); }
 EMSCRIPTEN_KEEPALIVE int is_tank_researched(int teamId) { return g_world.isTankResearched(teamId) ? 1 : 0; }
@@ -40,7 +50,6 @@ EMSCRIPTEN_KEEPALIVE int get_rescue_operation_cost() { return g_world.getRescueO
 EMSCRIPTEN_KEEPALIVE int cmd_rescue_operation(int teamId) { return g_world.cmdRescueOperation(teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int get_team_cohesion(int teamId) { return g_world.getTeamCohesion(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_collapse_ticks(int teamId) { return g_world.getTeamCollapseTicks(teamId); }
-EMSCRIPTEN_KEEPALIVE int get_team_breakthrough_ticks(int teamId) { return g_world.getTeamBreakthroughTicks(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_rescue_cooldown(int teamId) { return g_world.getTeamRescueCooldown(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_supply_cap(int teamId) { return g_world.getTeamSupplyCap(teamId); }
 EMSCRIPTEN_KEEPALIVE int cmd_queue_hangar_production(int cx, int cy, int unitType) { return g_world.cmdQueueHangarProduction(cx, cy, unitType) ? 1 : 0; }
@@ -62,8 +71,6 @@ EMSCRIPTEN_KEEPALIVE void restore_session_meta(int modeCode, int campLv, uint32_
 }
 EMSCRIPTEN_KEEPALIVE void set_player_auto_city(int enabled) { g_world.setPlayerAutoCity(enabled != 0); }
 EMSCRIPTEN_KEEPALIVE int get_player_auto_city() { return g_world.getPlayerAutoCity() ? 1 : 0; }
-EMSCRIPTEN_KEEPALIVE void ensure_team_exists(int teamId) { g_world.ensureTeamExists(teamId); }
-EMSCRIPTEN_KEEPALIVE void init_idle_demo() { g_world.loadIdleDemo(); }
 EMSCRIPTEN_KEEPALIVE void sandbox_load_campaign(int level) { g_world.sandboxLoadCampaign(level); }
 EMSCRIPTEN_KEEPALIVE void sandbox_load_survival(uint32_t seed) { g_world.sandboxLoadSurvival(seed); }
 
@@ -88,7 +95,6 @@ EMSCRIPTEN_KEEPALIVE float get_team_experience(int teamId) { return g_world.getT
 EMSCRIPTEN_KEEPALIVE int get_team_xp_bonus_pct(int teamId) { return g_world.getTeamXpBonusPct(teamId); }
 EMSCRIPTEN_KEEPALIVE float get_cell_attack_mult(int x, int y) { return g_world.getCellAttackMult(x, y); }
 EMSCRIPTEN_KEEPALIVE int get_team_invasion_ticks(int teamId) { return g_world.getTeamInvasionTicks(teamId); }
-EMSCRIPTEN_KEEPALIVE int get_team_invasion_dir(int teamId) { return g_world.getTeamInvasionDir(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_invasion_nation(int teamId) { return g_world.getTeamInvasionNation(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_invasion_anchor_x(int teamId) { return g_world.getTeamInvasionAnchorX(teamId); }
 EMSCRIPTEN_KEEPALIVE int get_team_invasion_anchor_y(int teamId) { return g_world.getTeamInvasionAnchorY(teamId); }

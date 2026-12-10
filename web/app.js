@@ -28,6 +28,26 @@ const UPGRADE_LABELS = [
     "Industria Urbana (+29% Vel.)"
 ];
 
+const TEAM_CONFIG_FIELDS = [
+    { key: "tau", id: "cfgTau", idx: 4, type: "float", dec: 3, def: 0.125 },
+    { key: "emissionPeriod", id: "cfgPeriod", idx: 5, type: "int", def: 8 },
+    { key: "maxArea", id: "cfgMaxArea", idx: 6, type: "int", def: 0 },
+    { key: "friction", id: "cfgFriction", idx: 7, type: "float", dec: 4, def: 0.004 },
+    { key: "multiDir", id: "cfgMultiDir", idx: 8, type: "bool", def: false },
+    { key: "regenRate", id: "cfgRegen", idx: 9, type: "float", dec: 2, def: 0.5 },
+    { key: "maxTroops", id: "cfgMaxTroops", idx: 10, type: "float", dec: 1, def: 12 },
+    { key: "organic", id: "cfgOrganic", idx: 11, type: "bool", def: true },
+    { key: "autoCity", id: "cfgAutoCity", idx: 12, type: "bool", def: true },
+    { key: "eqPop", id: "cfgEqPop", idx: 13, type: "float", dec: 1, def: 5.0 },
+    { key: "transitMaxW", id: "cfgTransitMaxW", idx: 14, type: "float", dec: 1, def: 16.0 },
+    { key: "transitK", id: "cfgTransitK", idx: 15, type: "int", def: 32 },
+    { key: "supplyRad", id: "cfgSupplyRad", idx: 16, type: "int", def: 2 },
+    { key: "surgeThresh", id: "cfgSurgeThresh", idx: 17, type: "float", dec: 1, def: 8.0 },
+    { key: "battleDur", id: "cfgBattleDur", idx: 18, type: "int", def: 3 },
+    { key: "battleLeth", id: "cfgBattleLeth", idx: 19, type: "float", dec: 2, def: 0.25 },
+    { key: "defMult", id: "cfgDefMult", idx: 20, type: "float", dec: 2, def: 1.0 }
+];
+
 const STORAGE_SCENARIOS_KEY = "ca_territorial_scenarios_v4";
 const STORAGE_BLUEPRINTS_KEY = "ca_territorial_blueprints_v4";
 
@@ -50,6 +70,9 @@ let camPanY = 20;
 let activeTool = "brush";
 let campFastForward = false;
 let campAction = "directed";
+let campSendLevel = 1;
+let pendingCityProd = null;
+let dashPhase = 0;
 let campOriginCell = null;
 let campCityPaused = false;
 
@@ -59,6 +82,8 @@ let spacePressed = false;
 let spaceDragged = false;
 let lastEventSeq = 0;
 let lastAffordableMask = 0;
+let lastPermUpgMask = 0;
+let cityPopupWantHangar = true;
 let actionRipples = [];
 let actionFeedLog = [];
 let lastAnimTs = 0;
@@ -136,6 +161,7 @@ function setAppMode(mode) {
     document.body.dataset.mode = mode;
     closeTacticalDrawers();
     campOriginCell = null;
+    pendingCityProd = null;
     campCityPaused = false;
     campFastForward = false;
     document.getElementById("cityPauseBanner").classList.remove("visible");
@@ -166,7 +192,7 @@ function setUpgradePanelOpen(open) {
 function closeCityPopup() {
     activeCityPopup = null;
     const pop = document.getElementById("cityPopup");
-    if (pop) pop.classList.add("hidden");
+    if (pop) { pop.classList.add("hidden"); pop.dataset.lastHtml = ""; }
 }
 
 function positionCityPopup() {
@@ -196,8 +222,10 @@ function renderCityPopup() {
     }
     const treas = Module._get_team_treasury(pTeam);
     const hLvl = Module._get_hangar_level ? Module._get_hangar_level() : 0;
-    const tankOk = Module._is_tank_researched ? Module._is_tank_researched(pTeam) === 1 : false;
-    const tankCd = Module._get_tank_cooldown ? Module._get_tank_cooldown(pTeam) : 0;
+    const planeOk = Module._is_unit_researched ? Module._is_unit_researched(pTeam, 2) === 1 : true;
+    const artyOk  = Module._is_unit_researched ? Module._is_unit_researched(pTeam, 5) === 1 : true;
+    const tankOk  = Module._is_unit_researched ? Module._is_unit_researched(pTeam, 1) === 1 : false;
+    const tankCd  = Module._get_tank_cooldown ? Module._get_tank_cooldown(pTeam) : 0;
 
     let prodInfo = null;
     const pCnt = Module._get_prod_count();
@@ -226,21 +254,21 @@ function renderCityPopup() {
     }
 
     const canStore = hLvl > 0 && citySlots.length < hLvl;
-    const wantHangar = canStore && (document.getElementById("chkPopupHangar") ? document.getElementById("chkPopupHangar").checked : true);
+    const wantHangar = canStore && cityPopupWantHangar;
     const unitDefs = [
-        { type: 5, name: "Artilleria de Asedio", cost: 75, locked: false, meta: "75 sum." },
-        { type: 2, name: "Avion de Infiltracion", cost: 55, locked: false, meta: "55 sum." },
+        { type: 2, name: "Avion de Infiltracion", cost: 55, locked: !planeOk, meta: !planeOk ? "Investigar" : "55 sum." },
+        { type: 5, name: "Artilleria de Asedio", cost: 75, locked: !artyOk, meta: !artyOk ? "Investigar" : "75 sum." },
         { type: 1, name: "Tanque de Ruptura", cost: 130, locked: !tankOk || tankCd > 0, meta: !tankOk ? "Investigar" : (tankCd > 0 ? `CD ${tankCd}t` : "130 sum.") }
     ];
 
     let bodyHtml = `<div class="city-popup-head"><span>Ciudad (${x}, ${y})</span><button id="btnCloseCityPop" style="padding:0.1rem 0.4rem;">X</button></div>`;
     if (prodInfo) {
-        bodyHtml += `<div style="display:flex; justify-content:space-between; align-items:center; color:${prodInfo.war ? "#fca5a5" : "#7dd3fc"};">
+        bodyHtml += `<div style="display:flex; justify-content:space-between; align-items:center; color:${prodInfo.war ? "#f6b8af" : "#d9b46e"};">
             <span>${prodInfo.war ? "Bloqueada (guerra)" : `Fabricando ${uNames[prodInfo.type] || "U"} (${prodInfo.rem}t)`}</span>
             <button id="btnPopCancelProd" class="danger" style="padding:0.15rem 0.45rem; font-size:0.7rem;">Cancelar</button>
         </div>`;
     } else {
-        bodyHtml += `<label style="display:flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:${canStore ? "#bae6fd" : "#64748b"};">
+        bodyHtml += `<label style="display:flex; align-items:center; gap:5px; margin:0; cursor:pointer; color:${canStore ? "#e7d6b5" : "#8f7e64"};">
             <input type="checkbox" id="chkPopupHangar" ${wantHangar ? "checked" : ""} ${canStore ? "" : "disabled"} style="width:auto; margin:0;">
             ${hLvl === 0 ? "Hangar (Requiere investigacion)" : `Guardar en Hangar (${citySlots.length}/${hLvl})`}
         </label>`;
@@ -253,8 +281,8 @@ function renderCityPopup() {
 
     if (citySlots.length > 0) {
         let readyLocal = 0;
-        bodyHtml += `<div style="border-top:1px solid #334155; padding-top:0.3rem; display:flex; flex-direction:column; gap:3px;">
-            <div style="font-size:0.68rem; color:#94a3b8; font-weight:600;">HANGAR LOCAL (${citySlots.length}/${hLvl})</div>`;
+        bodyHtml += `<div style="border-top:1px solid rgba(216, 191, 146, 0.25); padding-top:0.3rem; display:flex; flex-direction:column; gap:3px;">
+            <div style="font-size:0.68rem; color:#c4b396; font-weight:600;">HANGAR LOCAL (${citySlots.length}/${hLvl})</div>`;
         for (const s of citySlots) {
             const hasT = s.tx >= 0 && s.ty >= 0;
             if (hasT) readyLocal++;
@@ -271,12 +299,20 @@ function renderCityPopup() {
         }
         bodyHtml += `</div>`;
     }
-    bodyHtml += `<button id="btnPopUseOrigin" style="padding:0.2rem; font-size:0.69rem; color:#94a3b8;">Usar ciudad como origen de orden</button>`;
+    bodyHtml += `<button id="btnPopUseOrigin" style="padding:0.2rem; font-size:0.69rem; color:#c4b396;">Usar ciudad como origen de orden</button>`;
 
+    if (pop.dataset.lastHtml === bodyHtml && !pop.classList.contains("hidden")) {
+        positionCityPopup();
+        return;
+    }
+    pop.dataset.lastHtml = bodyHtml;
     pop.innerHTML = bodyHtml;
     pop.classList.remove("hidden");
     positionCityPopup();
 
+    document.getElementById("chkPopupHangar")?.addEventListener("change", (e) => {
+        cityPopupWantHangar = !!e.target.checked;
+    });
     document.getElementById("btnCloseCityPop")?.addEventListener("click", closeCityPopup);
     document.getElementById("btnPopCancelProd")?.addEventListener("click", () => {
         Module._cmd_cancel_production(x, y);
@@ -294,12 +330,8 @@ function renderCityPopup() {
                 if (ok) closeCityPopup();
                 renderAll();
             } else {
-                setTacticalAction("produce");
-                const sel = document.getElementById("selCampUnitType");
-                if (sel) sel.value = String(uType);
-                const chk = document.getElementById("chkToHangar");
-                if (chk) chk.checked = false;
-                campOriginCell = { x, y };
+                pendingCityProd = { cx: x, cy: y, unitType: uType };
+                campOriginCell = null;
                 closeCityPopup();
                 document.getElementById("lblCampActionHint").textContent = `Ciudad (${x}, ${y}) lista. Haga clic en el objetivo en el mapa.`;
                 renderAll();
@@ -652,7 +684,7 @@ function renderAll() {
         lblDim.textContent = `${w}x${h}`;
     }
 
-    ctx.fillStyle = "#050912";
+    ctx.fillStyle = "#140f0b";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.imageSmoothingEnabled = false;
@@ -667,7 +699,7 @@ function renderAll() {
         renderHighZoomLOD(w, h);
     }
 
-    ctx.strokeStyle = "#475569";
+    ctx.strokeStyle = "#7c664c";
     ctx.lineWidth = 1.5;
     ctx.strokeRect(camPanX, camPanY, w * camZoom, h * camZoom);
 
@@ -742,7 +774,7 @@ function renderCombatStatusOverlay(w, h) {
                 }
             }
             const flags = meta[base + 2];
-            if ((flags & (32 | 256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384)) === 0) continue;
+            if ((flags & (32 | 256 | 512 | 2048 | 4096 | 8192 | 16384)) === 0) continue;
 
             // Desconexion logistica o deficit (bit 12)
             if ((flags & 4096) !== 0 && camZoom >= 9) {
@@ -771,16 +803,6 @@ function renderCombatStatusOverlay(w, h) {
                 ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
                 ctx.lineWidth = 1;
                 ctx.strokeRect(px + 2, py + 2, camZoom - 4, camZoom - 4);
-            }
-
-            // Tierra arrasada activa (bit 10)
-            if ((flags & 1024) !== 0) {
-                ctx.strokeStyle = "rgba(251, 146, 60, 0.88)";
-                ctx.lineWidth = 1.25;
-                ctx.beginPath();
-                ctx.moveTo(px + pad, py + pad); ctx.lineTo(px + camZoom - pad, py + camZoom - pad);
-                ctx.moveTo(px + camZoom - pad, py + pad); ctx.lineTo(px + pad, py + camZoom - pad);
-                ctx.stroke();
             }
 
             // Desorganizacion por artilleria o ruptura (bit 5)
@@ -850,7 +872,7 @@ function drawCursorPill(text, colorBg, colorBorder, colorText) {
     const hx = camPanX + (hoverCell.x + 0.5) * camZoom;
     const hy = camPanY + (hoverCell.y + 0.5) * camZoom;
     ctx.save();
-    ctx.font = "600 11px system-ui, sans-serif";
+    ctx.font = "600 11px 'Ancizar Serif', Georgia, serif";
     const tw = ctx.measureText(text).width + 14;
     const th = 22;
     let bx = hx + 14;
@@ -894,7 +916,7 @@ function renderOperationalOverlays() {
             ctx.font = "bold 10px monospace";
             const tag = `OFENSIVA ${rem}t`;
             const tw = ctx.measureText(tag).width + 10;
-            ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+            ctx.fillStyle = "rgba(26, 19, 13, 0.92)";
             ctx.strokeStyle = "#facc15";
             ctx.lineWidth = 1;
             ctx.fillRect(mx - tw / 2, my - 18, tw, 15);
@@ -927,9 +949,9 @@ function renderOperationalOverlays() {
                 const strokeCol = isInv ? "#facc15" : (post === 0 ? "#cbd5e1" : "#38bdf8");
                 const lbl = `${teamId === pTeam ? "TU" : `EQ.${teamId}`} · ${stateTxt}`;
                 ctx.save();
-                ctx.font = "bold 9px system-ui, sans-serif";
+                ctx.font = "bold 9px 'Cinzel', Georgia, serif";
                 const tw = ctx.measureText(lbl).width + 16;
-                ctx.fillStyle = "rgba(10, 16, 28, 0.85)";
+                ctx.fillStyle = "rgba(24, 18, 12, 0.90)";
                 ctx.strokeStyle = strokeCol;
                 ctx.lineWidth = 1.25;
                 ctx.fillRect(cx - tw / 2, cy - 9, tw, 17);
@@ -959,7 +981,7 @@ function renderOperationalOverlays() {
             ctx.beginPath();
             ctx.arc(px, py, Math.max(6, camZoom * (0.6 + t * 2.3)), 0, Math.PI * 2);
             ctx.stroke();
-            ctx.font = "bold 11px system-ui, sans-serif";
+            ctx.font = "bold 11px 'Cinzel', Georgia, serif";
             ctx.textAlign = "center"; ctx.textBaseline = "middle";
             ctx.fillStyle = col;
             ctx.fillText(ACTION_EVENT_LABELS[r.kind] || "", px, py - 12 - t * 22);
@@ -983,7 +1005,7 @@ function renderOperationalOverlays() {
                 const col = kind === 2 ? "rgba(250, 204, 21, 0.85)" : "rgba(56, 189, 248, 0.85)";
                 drawArrowVector(sx, sy, ex, ey, col, true, 2);
                 ctx.save();
-                ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+                ctx.fillStyle = "rgba(26, 19, 13, 0.94)";
                 ctx.strokeStyle = col;
                 ctx.lineWidth = 1.2;
                 ctx.beginPath();
@@ -1118,7 +1140,7 @@ function renderMinimap(w, h) {
     const mw = minimapCanvas.width;
     const mh = minimapCanvas.height;
     miniCtx.imageSmoothingEnabled = false;
-    miniCtx.fillStyle = "#0b1120";
+    miniCtx.fillStyle = "#17110c";
     miniCtx.fillRect(0, 0, mw, mh);
     miniCtx.drawImage(offscreenCanvas, 0, 0, mw, mh);
 
@@ -1128,7 +1150,7 @@ function renderMinimap(w, h) {
     const vy = (-camPanY / camZoom) * sy;
     const vw = (canvas.width / camZoom) * sx;
     const vh = (canvas.height / camZoom) * sy;
-    miniCtx.strokeStyle = "#38bdf8";
+    miniCtx.strokeStyle = "#d9b46e";
     miniCtx.lineWidth = 1.5;
     miniCtx.strokeRect(vx, vy, vw, vh);
 }
@@ -1336,103 +1358,116 @@ function renderToolOverlay(w, h) {
     }
 }
 
+function drawUnitSilhouette(type, cx, cy, angle, r, fillCol) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.fillStyle = fillCol;
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = Math.max(1.2, r * 0.18);
+    if (type === 1) {
+        ctx.fillRect(-r * 0.95, -r * 0.68, r * 1.9, r * 1.36);
+        ctx.strokeRect(-r * 0.95, -r * 0.68, r * 1.9, r * 1.36);
+        ctx.beginPath(); ctx.arc(-r * 0.1, 0, r * 0.42, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(r * 0.25, 0); ctx.lineTo(r * 1.35, 0); ctx.stroke();
+    } else if (type === 2) {
+        ctx.beginPath();
+        ctx.moveTo(r * 1.35, 0); ctx.lineTo(-r * 0.85, -r * 1.05);
+        ctx.lineTo(-r * 0.4, 0); ctx.lineTo(-r * 0.85, r * 1.05);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (type === 5) {
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.lineWidth = Math.max(2, r * 0.28);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 1.4, 0); ctx.stroke();
+    } else {
+        ctx.beginPath();
+        ctx.moveTo(r * 1.05, 0); ctx.lineTo(-r * 0.7, -r * 0.78);
+        ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.7, r * 0.78);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+}
+
 function renderMobileUnitsAndProduction() {
+    dashPhase = (dashPhase + 0.6) % 24;
     const pCount = Module._get_prod_count();
     if (pCount > 0) {
-        const ptr = Module._get_prod_ptr();
-        const arr = new Int32Array(Module.HEAP32.buffer, ptr, pCount * 7);
+        const arr = new Int32Array(Module.HEAP32.buffer, Module._get_prod_ptr(), pCount * 7);
         for (let i = 0; i < pCount; i++) {
             const x = arr[i * 7 + 0], y = arr[i * 7 + 1];
             const rem = arr[i * 7 + 4], tot = arr[i * 7 + 5], blocked = arr[i * 7 + 6];
-            const px = camPanX + x * camZoom, py = camPanY + y * camZoom;
+            const cx = camPanX + (x + 0.5) * camZoom, cy = camPanY + (y + 0.5) * camZoom;
+            const rad = Math.max(7, camZoom * 0.78);
             const prog = tot > 0 ? (tot - rem) / tot : 0;
-            ctx.fillStyle = "rgba(15,23,42,0.85)";
-            ctx.fillRect(px, py - 6, camZoom, 4);
-            ctx.fillStyle = blocked ? "#ef4444" : "#38bdf8";
-            ctx.fillRect(px, py - 6, camZoom * prog, 4);
+            ctx.save();
+            ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(24, 18, 12, 0.82)"; ctx.lineWidth = 3.5; ctx.stroke();
+            ctx.beginPath(); ctx.arc(cx, cy, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+            ctx.strokeStyle = blocked ? "#ef4444" : "#38bdf8"; ctx.lineWidth = 3; ctx.stroke();
+            ctx.restore();
         }
     }
-
     const uCount = Module._get_unit_count();
     if (uCount > 0) {
-        const ptr = Module._get_units_ptr();
-        const arr = new Int32Array(Module.HEAP32.buffer, ptr, uCount * 7);
-        const labels = ["P", "TK", "AV", "BM", "B+", "AR", "IN"];
+        const arr = new Int32Array(Module.HEAP32.buffer, Module._get_units_ptr(), uCount * 7);
         for (let i = 0; i < uCount; i++) {
             const team = arr[i * 7 + 0], type = arr[i * 7 + 1];
             const x = arr[i * 7 + 2], y = arr[i * 7 + 3];
-            const tx = arr[i * 7 + 4], ty = arr[i * 7 + 5];
+            const tx = arr[i * 7 + 4], ty = arr[i * 7 + 5], troops = arr[i * 7 + 6];
             const cx = camPanX + (x + 0.5) * camZoom, cy = camPanY + (y + 0.5) * camZoom;
-
-            if (type === 2 || type === 3 || type === 4) {
-                ctx.strokeStyle = "rgba(255,255,255,0.38)";
-                ctx.setLineDash([4, 4]);
-                ctx.beginPath();
-                ctx.moveTo(cx, cy);
-                ctx.lineTo(camPanX + (tx + 0.5) * camZoom, camPanY + (ty + 0.5) * camZoom);
-                ctx.stroke();
-                ctx.setLineDash([]);
+            const tcx = camPanX + (tx + 0.5) * camZoom, tcy = camPanY + (ty + 0.5) * camZoom;
+            const angle = Math.atan2(tcy - cy, tcx - cx);
+            if (type === 2) {
+                ctx.save(); ctx.strokeStyle = "rgba(186, 230, 253, 0.55)"; ctx.lineWidth = 1.4;
+                ctx.setLineDash([6, 5]); ctx.lineDashOffset = -dashPhase;
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tcx, tcy); ctx.stroke(); ctx.restore();
             } else if (type === 5 && (Math.abs(x - tx) + Math.abs(y - ty) <= 10)) {
-                const tcx = camPanX + (tx + 0.5) * camZoom, tcy = camPanY + (ty + 0.5) * camZoom;
-                ctx.strokeStyle = "rgba(251, 146, 60, 0.72)";
-                ctx.lineWidth = 1.6;
-                ctx.setLineDash([5, 4]);
+                ctx.save(); ctx.strokeStyle = "rgba(251, 146, 60, 0.8)"; ctx.lineWidth = 1.6;
+                ctx.setLineDash([5, 4]); ctx.lineDashOffset = -dashPhase;
                 ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tcx, tcy); ctx.stroke();
-                ctx.setLineDash([]);
-                ctx.strokeStyle = "rgba(251, 146, 60, 0.45)";
+                ctx.setLineDash([]); ctx.fillStyle = "rgba(249, 115, 22, 0.14)"; ctx.strokeStyle = "rgba(251, 146, 60, 0.65)";
                 ctx.beginPath();
                 ctx.moveTo(tcx, tcy - 4.2 * camZoom); ctx.lineTo(tcx + 4.2 * camZoom, tcy);
                 ctx.lineTo(tcx, tcy + 4.2 * camZoom); ctx.lineTo(tcx - 4.2 * camZoom, tcy);
-                ctx.closePath(); ctx.stroke();
+                ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
             }
-
-            ctx.fillStyle = (type === 3 || type === 4) ? "#f97316" : getTeamHexColor(team);
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1.5;
-            const r = Math.max(4, camZoom * 0.42);
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = "#ffffff";
-            ctx.font = `bold ${Math.max(8, Math.floor(r))}px monospace`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(labels[type] || "U", cx, cy);
+            const r = Math.max(5.5, Math.min(14, camZoom * 0.52));
+            ctx.save(); ctx.fillStyle = "rgba(20, 14, 9, 0.62)";
+            ctx.beginPath(); ctx.arc(cx, cy, r * 1.25, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            drawUnitSilhouette(type, cx, cy, angle, r, getTeamHexColor(team));
+            if (troops > 0 && camZoom >= 7) {
+                ctx.save(); ctx.font = "700 9px ui-monospace, monospace"; ctx.textAlign = "center";
+                ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = "rgba(20, 14, 9, 0.92)"; ctx.lineWidth = 2.5;
+                ctx.strokeText(String(troops), cx, cy + r + 9); ctx.fillText(String(troops), cx, cy + r + 9); ctx.restore();
+            }
         }
     }
-
-    if (selectedHangarSlot >= 0 && Module._cmd_set_hangar_target) {
-        const ok = Module._cmd_set_hangar_target(selectedHangarSlot, cell.x, cell.y) === 1;
+    if (pendingCityProd) {
+        const ok = Module._cmd_queue_production(pendingCityProd.cx, pendingCityProd.cy, pendingCityProd.unitType, cell.x, cell.y);
         hint.textContent = ok
-            ? `Objetivo (${cell.x}, ${cell.y}) asignado al Hangar. Pulse "Lanzar Todo" para el ataque sincronizado.`
-            : "Objetivo fuera de alcance aereo para esta unidad.";
-        selectedHangarSlot = -1;
+            ? "Produccion iniciada en la ciudad."
+            : "No se pudo iniciar (ciudad ocupada, fuera de alcance aereo o falta de suministros/tropas).";
+        pendingCityProd = null;
         renderAll();
         return;
     }
+
     if (campCityPaused) {
         const cCount = Module._get_city_candidate_count();
         if (cCount > 0) {
-            const ptr = Module._get_city_candidates_ptr();
-            const arr = new Int32Array(Module.HEAP32.buffer, ptr, cCount * 2);
-            ctx.fillStyle = "rgba(34, 197, 94, 0.55)";
-            ctx.strokeStyle = "#fef08a";
-            ctx.lineWidth = 2;
+            const arr = new Int32Array(Module.HEAP32.buffer, Module._get_city_candidates_ptr(), cCount * 2);
+            ctx.save(); ctx.fillStyle = "rgba(16, 185, 129, 0.55)"; ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2;
             for (let i = 0; i < cCount; i++) {
-                const px = camPanX + arr[i * 2] * camZoom;
-                const py = camPanY + arr[i * 2 + 1] * camZoom;
-                ctx.fillRect(px, py, camZoom, camZoom);
-                ctx.strokeRect(px, py, camZoom, camZoom);
+                const px = camPanX + arr[i * 2] * camZoom, py = camPanY + arr[i * 2 + 1] * camZoom;
+                ctx.fillRect(px, py, camZoom, camZoom); ctx.strokeRect(px, py, camZoom, camZoom);
             }
+            ctx.restore();
         }
     }
-
     if (isTacticalMode() && campOriginCell) {
-        ctx.strokeStyle = "#38bdf8";
-        ctx.lineWidth = 2;
+        ctx.save(); ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.2;
         ctx.strokeRect(camPanX + campOriginCell.x * camZoom, camPanY + campOriginCell.y * camZoom, camZoom, camZoom);
+        ctx.restore();
     }
 }
 
@@ -1443,44 +1478,34 @@ function renderTacticalAimPreview() {
     const treas = Module._get_team_treasury(pTeam);
     const inGrid = hoverCell && hoverCell.x >= 0 && hoverCell.x < w && hoverCell.y >= 0 && hoverCell.y < h;
 
+    if (pendingCityProd) {
+        const ox = camPanX + (pendingCityProd.cx + 0.5) * camZoom;
+        const oy = camPanY + (pendingCityProd.cy + 0.5) * camZoom;
+        if (pendingCityProd.unitType === 2) {
+            const range = Module._get_world_rule(4);
+            ctx.save(); ctx.strokeStyle = "rgba(56, 189, 248, 0.7)"; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(ox, oy - range * camZoom); ctx.lineTo(ox + range * camZoom, oy);
+            ctx.lineTo(ox, oy + range * camZoom); ctx.lineTo(ox - range * camZoom, oy);
+            ctx.closePath(); ctx.stroke(); ctx.restore();
+        } else if (pendingCityProd.unitType === 5 && inGrid) {
+            const hx = camPanX + (hoverCell.x + 0.5) * camZoom, hy = camPanY + (hoverCell.y + 0.5) * camZoom;
+            ctx.save(); ctx.fillStyle = "rgba(249, 115, 22, 0.16)"; ctx.strokeStyle = "rgba(251, 146, 60, 0.85)"; ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(hx, hy - 4.5 * camZoom); ctx.lineTo(hx + 4.5 * camZoom, hy);
+            ctx.lineTo(hx, hy + 4.5 * camZoom); ctx.lineTo(hx - 4.5 * camZoom, hy);
+            ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+        }
+        if (inGrid) {
+            drawArrowVector(ox, oy, camPanX + (hoverCell.x + 0.5) * camZoom, camPanY + (hoverCell.y + 0.5) * camZoom, "#38bdf8", true, 2);
+            drawCursorPill("Fijar objetivo de produccion urbana", "rgba(26, 19, 13, 0.94)", "#38bdf8", "#bae6fd");
+        }
+        return;
+    }
+
     if (campOriginCell) {
         const ox = camPanX + (campOriginCell.x + 0.5) * camZoom;
         const oy = camPanY + (campOriginCell.y + 0.5) * camZoom;
-
-        if (campAction === "produce") {
-            const uType = Number(document.getElementById("selCampUnitType").value);
-            if (uType === 2 || uType === 3 || uType === 4) {
-                const range = Module._get_world_rule(4);
-                ctx.save();
-                ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
-                ctx.lineWidth = 1.5;
-                ctx.setLineDash([6, 4]);
-                ctx.beginPath();
-                ctx.moveTo(ox, oy - range * camZoom);
-                ctx.lineTo(ox + range * camZoom, oy);
-                ctx.lineTo(ox, oy + range * camZoom);
-                ctx.lineTo(ox - range * camZoom, oy);
-                ctx.closePath();
-                ctx.stroke();
-                ctx.restore();
-            } else if (uType === 5 && inGrid) {
-                const hx = camPanX + (hoverCell.x + 0.5) * camZoom;
-                const hy = camPanY + (hoverCell.y + 0.5) * camZoom;
-                ctx.save();
-                ctx.fillStyle = "rgba(249, 115, 22, 0.16)";
-                ctx.strokeStyle = "rgba(251, 146, 60, 0.85)";
-                ctx.lineWidth = 1.6;
-                ctx.beginPath();
-                ctx.moveTo(hx, hy - 4.5 * camZoom);
-                ctx.lineTo(hx + 4.5 * camZoom, hy);
-                ctx.lineTo(hx, hy + 4.5 * camZoom);
-                ctx.lineTo(hx - 4.5 * camZoom, hy);
-                ctx.closePath();
-                ctx.fill();
-                ctx.stroke();
-                ctx.restore();
-            }
-        }
 
         if (inGrid) {
             const hx = camPanX + (hoverCell.x + 0.5) * camZoom;
@@ -1501,13 +1526,13 @@ function renderTacticalAimPreview() {
                 const ready = (treas >= cost && cd === 0) || fastReady;
                 drawCursorPill(
                     fastReady ? `Invasion rapida (${cost * 2} sum.)` : (ready ? `Invadir (${cost} sum.)` : `Encolar invasion (${cost} sum.${cd > 0 ? `, CD ${cd}t` : ""})`),
-                    "rgba(15, 23, 42, 0.92)",
+                    "rgba(26, 19, 13, 0.94)",
                     ready ? "#22c55e" : "#f59e0b",
                     ready ? "#86efac" : "#fde68a"
                 );
             } else if (campAction === "directed") {
                 drawArrowVector(ox, oy, hx, hy, "#38bdf8", true, 2);
-                const lvl = Number(document.getElementById("selCampSendAmt").value);
+                const lvl = campSendLevel;
                 const cost = lvl === 0 ? 5 : (lvl === 1 ? 12 : 25);
                 const surPct = Module._get_dispatch_surplus_pct ? Module._get_dispatch_surplus_pct(campOriginCell.x, campOriginCell.y, lvl) : 100;
                 const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 0) : 0;
@@ -1520,7 +1545,7 @@ function renderTacticalAimPreview() {
                 const suffix = isRear ? " · Retaguardia vulnerable (+XP)" : "";
                 drawCursorPill(
                     (fastReady ? `Envio rapido (${cost * 2} sum.)` : (ready ? `Enviar (${cost} sum.)` : `Encolar (${cost} sum., exc. ${surPct}%)`)) + suffix,
-                    "rgba(15, 23, 42, 0.92)",
+                    "rgba(26, 19, 13, 0.94)",
                     isRear ? "#f472b6" : (ready ? "#22c55e" : "#f59e0b"),
                     isRear ? "#fbcfe8" : (ready ? "#86efac" : "#fde68a")
                 );
@@ -1543,7 +1568,7 @@ function renderTacticalAimPreview() {
                 const ready = cost > 0 && treas >= cost && cd === 0;
                 drawCursorPill(
                     cost === 0 ? "Sin celdas H propias en linea" : `Fortificar (${validCnt} bastiones, 120t): ${cost} sum.${cd > 0 ? ` · CD ${cd}t` : ""}`,
-                    "rgba(15, 23, 42, 0.92)",
+                    "rgba(26, 19, 13, 0.94)",
                     ready ? "#22c55e" : "#ef4444",
                     ready ? "#86efac" : "#fca5a5"
                 );
@@ -1566,7 +1591,7 @@ function renderTacticalAimPreview() {
                 const ready = cost > 0 && treas >= cost && cd === 0;
                 drawCursorPill(
                     cost === 0 ? "Sin terreno N en esta linea" : `Camino T: ${cost} sum. (${nCount} celdas${cd > 0 ? `, CD ${cd}t` : ""})`,
-                    "rgba(15, 23, 42, 0.92)",
+                    "rgba(26, 19, 13, 0.94)",
                     ready ? "#22c55e" : "#ef4444",
                     ready ? "#86efac" : "#fca5a5"
                 );
@@ -1587,12 +1612,12 @@ function renderTacticalAimPreview() {
         const ok = (treas >= cost && cd === 0) || fastOk;
         drawCursorPill(
             fastOk ? `Invasion rapida: ${cost * 2} sum. (Listo)` : (ok ? `Invasion: ${cost} sum. (Listo)` : `Invasion: ${cost} sum. (${cd > 0 ? `CD ${cd}t` : "Faltan sum."} · Encolable)`),
-            "rgba(15, 23, 42, 0.92)",
+            "rgba(26, 19, 13, 0.94)",
             ok ? "#22c55e" : "#ef4444",
             ok ? "#86efac" : "#fca5a5"
         );
     } else if (campAction === "directed" && hTeam === pTeam && Module._get_dispatch_surplus_pct) {
-        const lvl = Number(document.getElementById("selCampSendAmt").value);
+        const lvl = campSendLevel;
         const cost = lvl === 0 ? 5 : (lvl === 1 ? 12 : 25);
         const surPct = Module._get_dispatch_surplus_pct(hoverCell.x, hoverCell.y, lvl);
         const cd = Module._get_action_cooldown ? Module._get_action_cooldown(pTeam, 0) : 0;
@@ -1600,7 +1625,7 @@ function renderTacticalAimPreview() {
         const ok = (treas >= cost && cd === 0 && surPct >= 100) || fastOk;
         drawCursorPill(
             fastOk ? `Envio rapido: ${cost * 2} sum. (Listo)` : (ok ? `Excedente: 100% · ${cost} sum. (Listo)` : `Excedente: ${surPct}% · ${cost} sum. (Encolable)`),
-            "rgba(15, 23, 42, 0.92)",
+            "rgba(26, 19, 13, 0.94)",
             ok ? "#22c55e" : "#f59e0b",
             ok ? "#86efac" : "#fde68a"
         );
@@ -1650,10 +1675,10 @@ function renderTimelineTree() {
     timelineCanvas.width = Math.max(timelineCanvas.parentElement.clientWidth, (maxDepth + 2) * stepX + padX);
     timelineCanvas.height = Math.max(60, (nextLane + 1) * stepY + padY * 2);
 
-    timeCtx.fillStyle = "#0f172a";
+    timeCtx.fillStyle = "#17110c";
     timeCtx.fillRect(0, 0, timelineCanvas.width, timelineCanvas.height);
 
-    timeCtx.strokeStyle = "#475569";
+    timeCtx.strokeStyle = "#7c664c";
     timeCtx.lineWidth = 1.5;
     for (const n of nodes) {
         if (n.parentId < 0) continue;
@@ -1692,7 +1717,7 @@ function renderTimelineTree() {
             timelineCanvas.parentElement.scrollLeft = Math.max(0, x - timelineCanvas.parentElement.clientWidth + 80);
         }
 
-        timeCtx.fillStyle = "#cbd5e1";
+        timeCtx.fillStyle = "#d6c7ac";
         timeCtx.font = "9px monospace";
         timeCtx.textAlign = "center";
         timeCtx.fillText(`T${n.tick}`, x, y + 14);
@@ -1745,27 +1770,15 @@ function loadTeamConfigToUI() {
     const t = Number(document.getElementById("selConfigTeam").value);
     if (!t) return;
     document.getElementById("inpTeamColor").value = getTeamHexColor(t);
-    document.getElementById("cfgDir0").value = Math.round(Module._get_team_config_param(t, 0));
-    document.getElementById("cfgDir1").value = Math.round(Module._get_team_config_param(t, 1));
-    document.getElementById("cfgDir2").value = Math.round(Module._get_team_config_param(t, 2));
-    document.getElementById("cfgDir3").value = Math.round(Module._get_team_config_param(t, 3));
-    document.getElementById("cfgTau").value = Number(Module._get_team_config_param(t, 4)).toFixed(3);
-    document.getElementById("cfgPeriod").value = Math.round(Module._get_team_config_param(t, 5));
-    document.getElementById("cfgMaxArea").value = Math.round(Module._get_team_config_param(t, 6));
-    document.getElementById("cfgFriction").value = Number(Module._get_team_config_param(t, 7)).toFixed(4);
-    document.getElementById("cfgMultiDir").checked = Module._get_team_config_param(t, 8) >= 0.5;
-    document.getElementById("cfgRegen").value = Number(Module._get_team_config_param(t, 9)).toFixed(2);
-    document.getElementById("cfgMaxTroops").value = Number(Module._get_team_config_param(t, 10)).toFixed(1);
-    document.getElementById("cfgOrganic").checked = Module._get_team_config_param(t, 11) >= 0.5;
-    document.getElementById("cfgAutoCity").checked = Module._get_team_config_param(t, 12) >= 0.5;
-    document.getElementById("cfgEqPop").value = Number(Module._get_team_config_param(t, 13)).toFixed(1);
-    document.getElementById("cfgTransitMaxW").value = Number(Module._get_team_config_param(t, 14)).toFixed(1);
-    document.getElementById("cfgTransitK").value = Math.round(Module._get_team_config_param(t, 15));
-    document.getElementById("cfgSupplyRad").value = Math.round(Module._get_team_config_param(t, 16));
-    document.getElementById("cfgSurgeThresh").value = Number(Module._get_team_config_param(t, 17)).toFixed(1);
-    document.getElementById("cfgBattleDur").value = Math.round(Module._get_team_config_param(t, 18));
-    document.getElementById("cfgBattleLeth").value = Number(Module._get_team_config_param(t, 19)).toFixed(2);
-    document.getElementById("cfgDefMult").value = Number(Module._get_team_config_param(t, 20)).toFixed(2);
+    for (let d = 0; d < 4; d++) document.getElementById(`cfgDir${d}`).value = Math.round(Module._get_team_config_param(t, d));
+    for (const f of TEAM_CONFIG_FIELDS) {
+        const v = Module._get_team_config_param(t, f.idx);
+        const el = document.getElementById(f.id);
+        if (!el) continue;
+        if (f.type === "bool") el.checked = v >= 0.5;
+        else if (f.type === "int") el.value = Math.round(v);
+        else el.value = Number(v).toFixed(f.dec);
+    }
 }
 
 function serializeCurrentWorld() {
@@ -1775,35 +1788,13 @@ function serializeCurrentWorld() {
     const teams = [];
 
     for (let t = 1; t <= teamCount; t++) {
-        if (Module._is_team_active(t) === 1) {
-            teams.push({
-                id: t,
-                color: getTeamHexColor(t),
-                order: [
-                    Math.round(Module._get_team_config_param(t, 0)),
-                    Math.round(Module._get_team_config_param(t, 1)),
-                    Math.round(Module._get_team_config_param(t, 2)),
-                    Math.round(Module._get_team_config_param(t, 3))
-                ],
-                tau: Module._get_team_config_param(t, 4),
-                emissionPeriod: Math.round(Module._get_team_config_param(t, 5)),
-                maxArea: Math.round(Module._get_team_config_param(t, 6)),
-                friction: Module._get_team_config_param(t, 7),
-                multiDir: Module._get_team_config_param(t, 8) >= 0.5,
-                regenRate: Module._get_team_config_param(t, 9),
-                maxTroops: Module._get_team_config_param(t, 10),
-                organic: Module._get_team_config_param(t, 11) >= 0.5,
-                autoCity: Module._get_team_config_param(t, 12) >= 0.5,
-                eqPop: Module._get_team_config_param(t, 13),
-                transitMaxW: Module._get_team_config_param(t, 14),
-                transitK: Math.round(Module._get_team_config_param(t, 15)),
-                supplyRad: Math.round(Module._get_team_config_param(t, 16)),
-                surgeThresh: Module._get_team_config_param(t, 17),
-                battleDur: Math.round(Module._get_team_config_param(t, 18)),
-                battleLeth: Module._get_team_config_param(t, 19),
-                defMult: Module._get_team_config_param(t, 20)
-            });
+        if (Module._is_team_active(t) !== 1) continue;
+        const entry = { id: t, color: getTeamHexColor(t), order: [0, 1, 2, 3].map(d => Math.round(Module._get_team_config_param(t, d))) };
+        for (const f of TEAM_CONFIG_FIELDS) {
+            const v = Module._get_team_config_param(t, f.idx);
+            entry[f.key] = f.type === "bool" ? v >= 0.5 : (f.type === "int" ? Math.round(v) : v);
         }
+        teams.push(entry);
     }
 
     const rle = [];
@@ -1838,21 +1829,11 @@ function loadSerializedWorld(data) {
         for (const tc of data.teams) {
             const rgb = hexToRgb(tc.color || "#3b82f6");
             Module._set_team_color(tc.id, rgb.r, rgb.g, rgb.b);
-            Module._set_team_config(
-                tc.id, tc.order[0], tc.order[1], tc.order[2], tc.order[3],
-                tc.tau, tc.emissionPeriod, tc.maxArea, tc.friction,
-                tc.multiDir ? 1 : 0, tc.regenRate, tc.maxTroops,
-                tc.organic !== false ? 1 : 0,
-                tc.autoCity !== false ? 1 : 0,
-                tc.eqPop || 5.0,
-                tc.transitMaxW !== undefined ? tc.transitMaxW : 16.0,
-                tc.transitK || 32,
-                tc.supplyRad !== undefined ? tc.supplyRad : 2,
-                tc.surgeThresh !== undefined ? tc.surgeThresh : 8.0,
-                tc.battleDur !== undefined ? tc.battleDur : 3,
-                tc.battleLeth !== undefined ? tc.battleLeth : 0.25,
-                tc.defMult !== undefined ? tc.defMult : 1.0
-            );
+            const args = TEAM_CONFIG_FIELDS.map(f => {
+                const raw = tc[f.key] !== undefined ? tc[f.key] : f.def;
+                return f.type === "bool" ? (raw ? 1 : 0) : raw;
+            });
+            Module._set_team_config(tc.id, tc.order[0], tc.order[1], tc.order[2], tc.order[3], ...args);
         }
     }
 
@@ -1862,7 +1843,7 @@ function loadSerializedWorld(data) {
         const count = run[0];
         const terrain = run[1];
         const team = run[2];
-        const troopsFP = data.version >= 3 ? run[3] : Math.round((run[3] || 1) * 1024);
+        const troopsFP = run[3] || 1024;
         const growth = run.length > 4 ? run[4] : 64;
         const flowDir = run.length > 5 ? run[5] : 3;
         for (let i = 0; i < count; i++) {
@@ -1941,7 +1922,7 @@ function renderTelemetry() {
     }
 
     const cw = telemetryCanvas.width, ch = telemetryCanvas.height;
-    telCtx.fillStyle = "#0b1120";
+    telCtx.fillStyle = "#17110c";
     telCtx.fillRect(0, 0, cw, ch);
     if (telemetryHistory.length < 2) return;
 
@@ -2068,6 +2049,7 @@ function setActiveTool(tool) {
 
 function setTacticalAction(action) {
     campOriginCell = null;
+    pendingCityProd = null;
     const hint = document.getElementById("lblCampActionHint");
 
     if (action === "city") {
@@ -2092,10 +2074,9 @@ function setTacticalAction(action) {
     const ctxBar = document.getElementById("tacticalContextBar");
     const groups = {
         directed: document.getElementById("ctxDirected"),
-        invade: document.getElementById("ctxInvade"),
-        produce: document.getElementById("ctxProduce")
+        invade: document.getElementById("ctxInvade")
     };
-    Object.values(groups).forEach(el => el.classList.remove("active"));
+    Object.values(groups).forEach(el => el?.classList.remove("active"));
     if (groups[action]) {
         groups[action].classList.add("active");
         ctxBar.classList.add("visible");
@@ -2104,12 +2085,10 @@ function setTacticalAction(action) {
     }
 
     const hints = {
-        directed: "Envio dirigido: requiere excedente local de tropas. Si aun falta, la orden se encola automaticamente.",
+        directed: "Envio dirigido: requiere excedente local de tropas. Haga clic sobre cualquier ciudad propia para producir unidades.",
         invade: "Invasion Bresenham: clic en su nacion y luego en el punto destino. Si aun falta costo o CD, se encola.",
-        produce: "Produccion urbana: seleccione una Ciudad propia y luego la celda objetivo (Tanque, Artilleria o Avion).",
         road: "Camino T en linea recta (10 sum./celda N): haga clic en el punto inicial y luego en el punto final.",
-        fortify: "Linea Fortificada temporal (120t, max 7 celdas, 25 sum./celda): clic en inicio y fin sobre territorio propio.",
-        cancelProd: "Cancelar produccion: haga clic sobre una Ciudad propia con produccion en curso."
+        fortify: "Linea Fortificada temporal (120t, max 7 celdas, 25 sum./celda): clic en inicio y fin sobre territorio propio."
     };
     hint.textContent = hints[action] || "Seleccione una accion tactica.";
     renderAll();
@@ -2142,7 +2121,6 @@ function updateInspectorText(cell) {
         const entrench = Module._get_cell_entrench ? Module._get_cell_entrench(cell.x, cell.y) : 0;
         const tags = [];
         if (flags & 512) tags.push("Cabeza de playa");
-        if (flags & 1024) tags.push("Arrasada");
         if (flags & 32) tags.push("Desorganizada");
         if (flags & 8192) tags.push("Aura Bastion +35%");
         if (flags & 4096) tags.push("Sin ciudad");
@@ -2209,9 +2187,11 @@ function refreshTacticalHUD() {
         if (btnQ) btnQ.classList.toggle("has-items", qCount > 0);
     }
 
-    if (appGameMode === "survival" && Module._get_survival_wave) {
+    if (appGameMode === "survival") {
         const wEl = document.getElementById("lblWave");
-        if (wEl) wEl.textContent = String(Module._get_survival_wave());
+        if (wEl && Module._get_survival_wave) wEl.textContent = String(Module._get_survival_wave());
+        const iEl = document.getElementById("lblSurvivalIsland");
+        if (iEl && Module._get_survival_island) iEl.textContent = String(Module._get_survival_island());
     }
 
     const invEl = document.getElementById("lblInvasionStatus");
@@ -2228,9 +2208,9 @@ function refreshTacticalHUD() {
     }
 
     // Actualizar enfriamientos y disponibilidad de suministros en la paleta tactica
-    const sendLvl = Number(document.getElementById("selCampSendAmt")?.value ?? 1);
+    const sendLvl = campSendLevel;
     const sendCost = sendLvl === 0 ? 5 : (sendLvl === 1 ? 12 : 25);
-    const minToolCost = { directed: sendCost, invade: 20, produce: 55, road: 10, city: 60, fortify: 25 };
+    const minToolCost = { directed: sendCost, invade: 20, road: 10, city: 60, fortify: 25 };
     document.querySelectorAll(".pal-btn.camp-tool").forEach(btn => {
         const tool = btn.dataset.ctool;
         const cdAttr = btn.dataset.cd;
@@ -2259,34 +2239,39 @@ function refreshTacticalHUD() {
 
     // Evaluar mejoras e investigacion del tanque + auto-despliegue al desbloquear una nueva opcion
     let affordableMask = 0;
+    let permUpgMask = 0;
     const curXP = Module._get_team_experience ? Module._get_team_experience(pTeam) : 0;
-    if (Module._is_tank_researched && Module._get_tank_research_cost) {
-        const resDone = Module._is_tank_researched(pTeam) === 1;
-        const resCost = Module._get_tank_research_cost();
-        const resXP = Module._get_tank_research_xp_req();
+    if (Module._is_unit_researched && Module._get_unit_research_cost) {
         const tankCd = Module._get_tank_cooldown ? Module._get_tank_cooldown(pTeam) : 0;
-        const canRes = !resDone && treas >= resCost && curXP >= resXP;
-        if (canRes) affordableMask |= (1 << 6);
-
-        const btnTank = document.getElementById("btnResearchTank");
-        const cardTank = document.getElementById("tankResearchCard");
-        if (cardTank) cardTank.classList.toggle("unlocked", resDone);
-        if (btnTank) {
-            btnTank.classList.toggle("affordable", canRes);
-            if (resDone) {
-                btnTank.textContent = tankCd > 0 ? `Tanque Desbloqueado (Recarga: ${tankCd}t)` : "Tanque Desbloqueado (Listo en Ciudad)";
-                btnTank.disabled = true;
-            } else {
-                btnTank.textContent = `Investigar Tanque — ${resCost} sum. · ${resXP} Exp`;
-                btnTank.disabled = !canRes;
+        const resDefs = [
+            { id: "btnResearchPlane", type: 2, label: "Avion", bit: 11 },
+            { id: "btnResearchArtillery", type: 5, label: "Artilleria", bit: 12 },
+            { id: "btnResearchTank", type: 1, label: "Tanque", bit: 6 }
+        ];
+        let allUnlocked = true;
+        for (const rd of resDefs) {
+            const done = Module._is_unit_researched(pTeam, rd.type) === 1;
+            if (!done) allUnlocked = false;
+            const cost = Module._get_unit_research_cost(rd.type);
+            const xpReq = Module._get_unit_research_xp_req(rd.type);
+            const canRes = !done && treas >= cost && curXP >= xpReq;
+            if (canRes) affordableMask |= (1 << rd.bit);
+            const b = document.getElementById(rd.id);
+            if (b) {
+                b.classList.toggle("affordable", canRes);
+                if (done) {
+                    b.textContent = (rd.type === 1 && tankCd > 0)
+                        ? `Tanque Desbloqueado (Recarga: ${tankCd}t)`
+                        : `${rd.label} Desbloqueado (Listo en Ciudad)`;
+                    b.disabled = true;
+                } else {
+                    b.textContent = `Investigar ${rd.label} — ${cost} sum. · ${xpReq} Exp`;
+                    b.disabled = !canRes;
+                }
             }
         }
-        const optTank = document.getElementById("optUnitTank");
-        if (optTank) {
-            if (!resDone) optTank.textContent = "Tanque de Ruptura [Requiere Investigacion]";
-            else if (tankCd > 0) optTank.textContent = `Tanque de Ruptura [Recarga: ${tankCd}t] — 130 sum.`;
-            else optTank.textContent = "Tanque de Ruptura (Ultimate) — 130 sum. (32t)";
-        }
+        const cardRes = document.getElementById("tankResearchCard");
+        if (cardRes) cardRes.classList.toggle("unlocked", allUnlocked);
     }
 
     document.querySelectorAll(".buy-upg-btn").forEach(btn => {
@@ -2294,7 +2279,7 @@ function refreshTacticalHUD() {
         const lvl = Module._get_upgrade_level(s);
         const cost = Module._get_upgrade_cost(s);
         const ok = cost > 0 && treas >= cost;
-        if (ok) affordableMask |= (1 << s);
+        if (ok) { affordableMask |= (1 << s); permUpgMask |= (1 << s); }
         btn.classList.toggle("affordable", ok);
         if (cost === 0) {
             btn.textContent = `${UPGRADE_LABELS[s]} — MAX (Nv.5)`;
@@ -2403,8 +2388,8 @@ function refreshTacticalHUD() {
             const TUT_TEXTS = [
                 "",
                 "Fase 1/5 (Posturas): Pulsa W (Expandir) y Espacio para absorber la tierra fertil verde. Luego usa Q (Consolidar) para ahorrar mantenimiento.",
-                "Fase 2/5 (Caminos y Envio): Pulsa 4 (Camino T) y traza un puente sobre la franja oscura central para cruzar hacia el puesto enemigo.",
-                "Fase 3/5 (Counter al Tanque): Un Tanque enemigo avanza hacia tu flanco. Pulsa 6 (Fortificar) y traza una linea de bastiones delante de su ruta; luego pulsa Espacio.",
+                "Fase 2/5 (Caminos y Envio): Pulsa 3 (Camino T) y traza un puente sobre la franja oscura central para cruzar hacia el puesto enemigo.",
+                "Fase 3/5 (Counter al Tanque): Un Tanque enemigo avanza hacia tu flanco. Pulsa 5 (Bastion) y traza una linea de bastiones delante de su ruta; luego pulsa Espacio.",
                 "Fase 4/5 (Counter a la Artilleria): Una Artilleria enemiga bombardea tu frente. Haz clic sobre tu Ciudad dorada, fabrica un Avion de Infiltracion y apunta sobre la artilleria.",
                 "Fase 5/5 (Hangar y Colapso): Abre el panel derecho para investigar Hangar y Tanque. Guarda unidades en tu ciudad, asigna objetivos sobre la capital enemiga y pulsa Lanzar Todo."
             ];
@@ -2426,9 +2411,36 @@ function refreshTacticalHUD() {
 
     const handleBtn = document.getElementById("btnUpgradeHandle");
     if (handleBtn) handleBtn.classList.toggle("has-ready", affordableMask !== 0);
-    if ((affordableMask & ~lastAffordableMask) !== 0 && !campCityPaused) {
-        setUpgradePanelOpen(true);
+    const badge = document.getElementById("badgeUpgradesReady");
+    if (badge) {
+        const readyCount = document.querySelectorAll("#drawerUpgrades .affordable").length;
+        badge.textContent = String(readyCount);
+        badge.classList.toggle("visible", readyCount > 0);
     }
+    const bar = document.getElementById("territoryBalanceBar");
+    const shareLbl = document.getElementById("lblPlayerShare");
+    if (bar) {
+        const tc = Module._get_team_count();
+        let totalArea = 0;
+        const teams = [];
+        for (let t = 1; t <= tc; t++) {
+            if (Module._is_team_active(t) === 1) {
+                const a = Module._get_team_area(t);
+                totalArea += a; teams.push({ id: t, area: a });
+            }
+        }
+        if (totalArea > 0) {
+            bar.innerHTML = teams.map(tm => `<div class="balance-seg" style="width:${((tm.area / totalArea) * 100).toFixed(1)}%; background:${getTeamHexColor(tm.id)};"></div>`).join("");
+            const pEntry = teams.find(tm => tm.id === pTeam);
+            if (shareLbl) shareLbl.textContent = `${Math.round(((pEntry ? pEntry.area : 0) / totalArea) * 100)}%`;
+        }
+    }
+    if (permUpgMask !== 0 && !campCityPaused) {
+        setUpgradePanelOpen(true);
+    } else if (lastPermUpgMask !== 0 && permUpgMask === 0) {
+        setUpgradePanelOpen(false);
+    }
+    lastPermUpgMask = permUpgMask;
     lastAffordableMask = affordableMask;
 
     // Actualizar panel de Estado solo si esta desplegado
@@ -2457,6 +2469,16 @@ function handleTacticalClick(cell) {
     const pTeam = getPlayerTeamId();
     const hint = document.getElementById("lblCampActionHint");
 
+    if (selectedHangarSlot >= 0 && Module._cmd_set_hangar_target) {
+        const ok = Module._cmd_set_hangar_target(selectedHangarSlot, cell.x, cell.y) === 1;
+        hint.textContent = ok
+            ? `Objetivo (${cell.x}, ${cell.y}) asignado al Hangar. Pulse "Lanzar Todo" para el ataque sincronizado.`
+            : "Objetivo fuera de alcance aereo para esta unidad.";
+        selectedHangarSlot = -1;
+        renderAll();
+        return;
+    }
+
     if (campCityPaused) {
         if (Module._cmd_found_city_at(cell.x, cell.y, pTeam) === 1) {
             campCityPaused = false;
@@ -2470,10 +2492,9 @@ function handleTacticalClick(cell) {
         return;
     }
 
-    if (!campOriginCell && campAction !== "road" && campAction !== "fortify" && campAction !== "cancelProd" &&
+    if (!campOriginCell && campAction !== "road" && campAction !== "fortify" &&
         Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
         activeCityPopup = { x: cell.x, y: cell.y };
-        setUpgradePanelOpen(false);
         renderCityPopup();
         return;
     }
@@ -2487,13 +2508,12 @@ function handleTacticalClick(cell) {
                 hint.textContent = "Seleccione primero una celda propia como origen.";
             }
         } else {
-            const amt = Number(document.getElementById("selCampSendAmt").value);
+            const amt = campSendLevel;
             const res = Module._cmd_dispatch_directed(campOriginCell.x, campOriginCell.y, cell.x, cell.y, amt);
             if (res === 1) hint.textContent = "Peloton dirigido despachado.";
             else if (res === 2) hint.textContent = "Envio encolado: se lanzara automaticamente al completar excedente, suministros y enfriamiento.";
             else hint.textContent = "Envio no valido (ruta bloqueada o cola llena de 3 ordenes).";
             campOriginCell = null;
-            setUpgradePanelOpen(false);
         }
     } else if (campAction === "road") {
         if (!campOriginCell) {
@@ -2505,7 +2525,6 @@ function handleTacticalClick(cell) {
                 ? "Corredor de camino T trazado exitosamente."
                 : "No se pudo construir (verifique que haya terreno N, suministros suficientes y enfriamiento listo).";
             campOriginCell = null;
-            setUpgradePanelOpen(false);
             pollActionEvents(0);
         }
     } else if (campAction === "fortify") {
@@ -2522,7 +2541,6 @@ function handleTacticalClick(cell) {
                 ? "Linea fortificada temporal (120t) desplegada."
                 : "No se pudo fortificar (verifique celdas H propias sin desorganizar, suministros y enfriamiento).";
             campOriginCell = null;
-            setUpgradePanelOpen(false);
             pollActionEvents(0);
         }
     } else if (campAction === "invade") {
@@ -2540,39 +2558,7 @@ function handleTacticalClick(cell) {
             else if (res === 2) hint.textContent = "Ofensiva encolada: se iniciara automaticamente al disponer de suministros y enfriamiento.";
             else hint.textContent = "Seleccione un objetivo distinto al origen (o libere espacio en la cola).";
             campOriginCell = null;
-            setUpgradePanelOpen(false);
         }
-    } else if (campAction === "produce") {
-        const toHangar = document.getElementById("chkToHangar")?.checked;
-        if (toHangar && Module._cmd_queue_hangar_production) {
-            if (Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
-                const uType = Number(document.getElementById("selCampUnitType").value);
-                const ok = Module._cmd_queue_hangar_production(cell.x, cell.y, uType) === 1;
-                hint.textContent = ok
-                    ? "Unidad en produccion hacia el Hangar Nacional."
-                    : "No se pudo producir (hangar lleno de 4, ciudad ocupada, tanque sin investigar o faltan suministros).";
-                setUpgradePanelOpen(false);
-            } else {
-                hint.textContent = "Haga clic sobre una Ciudad propia (dorada) para fabricar hacia el Hangar.";
-            }
-        } else if (!campOriginCell) {
-            if (Module._get_cell_terrain(cell.x, cell.y) === 8 && Module._get_cell_team(cell.x, cell.y) === pTeam) {
-                campOriginCell = cell;
-                hint.textContent = `Ciudad (${cell.x}, ${cell.y}) seleccionada. Haga clic en la celda objetivo.`;
-            } else {
-                hint.textContent = "Seleccione primero una Ciudad propia (dorada).";
-            }
-        } else {
-            const uType = Number(document.getElementById("selCampUnitType").value);
-            const ok = Module._cmd_queue_production(campOriginCell.x, campOriginCell.y, uType, cell.x, cell.y);
-            hint.textContent = ok
-                ? "Produccion iniciada en la ciudad."
-                : "No se pudo iniciar (ciudad ocupada, fuera de alcance aereo o falta de suministros/tropas).";
-            campOriginCell = null;
-        }
-    } else if (campAction === "cancelProd") {
-        const ok = Module._cmd_cancel_production(cell.x, cell.y);
-        hint.textContent = ok ? "Produccion urbana cancelada." : "No hay produccion activa en esa celda.";
     }
     renderAll();
 }
@@ -2588,6 +2574,7 @@ function startCampaignLevelUI(level) {
 
     Module._init_campaign_level(level);
     lastAffordableMask = 0;
+    lastPermUpgMask = 0;
     resetActionFeedback();
     setTacticalAction("directed");
     resizeCanvas();
@@ -2598,20 +2585,25 @@ function startCampaignLevelUI(level) {
 
 function startSurvivalUI(explicitSeed) {
     stopSimulation();
+    if (typeof window.stopMenuDemo === "function") window.stopMenuDemo();
     const seedEl = document.getElementById("inpSurvivalSeed");
-    const rawSeed = explicitSeed !== undefined ? explicitSeed : (seedEl ? Number(seedEl.value) : 2026);
+    const rawSeed = (explicitSeed !== undefined && explicitSeed !== null && typeof explicitSeed !== "object")
+        ? Number(explicitSeed)
+        : (seedEl ? Number(seedEl.value) : 2026);
     currentSurvivalSeed = (rawSeed >>> 0) || 2026;
     if (seedEl) seedEl.value = String(currentSurvivalSeed);
 
     setAppMode("survival");
-    lblModeBadge.textContent = `Survival · #${currentSurvivalSeed}`;
+    lblModeBadge.textContent = `Survival · Isla 1 · #${currentSurvivalSeed}`;
     document.getElementById("lblObjectiveSummary").textContent =
-        `Semilla #${currentSurvivalSeed}: resiste las oleadas costeras crecientes y conserva tu territorio insular.`;
-    document.getElementById("mainMenuModal").classList.add("hidden");
-    document.getElementById("endGameModal").classList.add("hidden");
+        `Isla 1 (Semilla #${currentSurvivalSeed}): conquista todas las celdas habitables y elimina a las fuerzas rivales.`;
+    ["mainMenuModal", "survivalLobbyModal", "campaignSelectModal", "pauseMenuModal", "endGameModal"].forEach(id => {
+        document.getElementById(id)?.classList.add("hidden");
+    });
 
     Module._init_survival(currentSurvivalSeed);
     lastAffordableMask = 0;
+    lastPermUpgMask = 0;
     resetActionFeedback();
     setTacticalAction("directed");
     resizeCanvas();
@@ -2644,19 +2636,35 @@ function checkTacticalEndUI() {
     const modal = document.getElementById("endGameModal");
     const upgChoices = document.getElementById("upgradeChoices");
     const btnRetry = document.getElementById("btnRetryLevel");
+    const btnNextIsl = document.getElementById("btnNextSurvivalIsland");
     const survControls = document.getElementById("survivalEndControls");
 
     if (appGameMode === "survival") {
+        if (st === 1) {
+            stopSimulation();
+            const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
+            document.getElementById("lblEndTitle").textContent = "Isla completada!";
+            document.getElementById("lblEndDesc").textContent =
+                `Has ocupado toda la isla ${isl} y eliminado las fuerzas enemigas en ${Module._get_tick()} ticks. Tus mejoras permanentes se conservaran en la siguiente isla.`;
+            upgChoices.style.display = "none";
+            btnRetry.style.display = "none";
+            survControls.style.display = "none";
+            if (btnNextIsl) btnNextIsl.style.display = "block";
+            modal.classList.remove("hidden");
+            return;
+        }
         const lost = st === 2 || (Module._get_tick() > 0 && Module._get_team_area(pTeam) === 0);
         if (!lost) return;
         stopSimulation();
         const waves = Module._get_survival_wave ? Module._get_survival_wave() : 0;
+        const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
         document.getElementById("lblEndTitle").textContent = "Isla Caida";
         document.getElementById("lblEndDesc").textContent =
-            `Tu nacion ha caido tras resistir ${waves} oleadas durante ${Module._get_tick()} ticks en la semilla #${currentSurvivalSeed}.`;
+            `Tu nacion ha caido en la isla ${isl} tras resistir ${waves} oleadas durante ${Module._get_tick()} ticks (semilla #${currentSurvivalSeed}).`;
         document.getElementById("inpSurvivalRestartSeed").value = String(currentSurvivalSeed);
         upgChoices.style.display = "none";
         btnRetry.style.display = "none";
+        if (btnNextIsl) btnNextIsl.style.display = "none";
         survControls.style.display = "block";
         modal.classList.remove("hidden");
         return;
@@ -2665,6 +2673,7 @@ function checkTacticalEndUI() {
     if (st === 0) return;
     stopSimulation();
     survControls.style.display = "none";
+    if (btnNextIsl) btnNextIsl.style.display = "none";
     modal.classList.remove("hidden");
 
     if (st === 1) {
@@ -2904,28 +2913,12 @@ window.addEventListener("keydown", (evt) => {
         return;
     }
 
-    if (evt.key === "Escape" && isTacticalMode()) {
-        const hadAim = campOriginCell !== null;
-        campOriginCell = null;
-        closeTacticalDrawers();
-        if (campCityPaused) {
-            campCityPaused = false;
-            document.getElementById("cityPauseBanner").classList.remove("visible");
-            startSimulation();
-        } else if (!hadAim && Module._cmd_clear_order_queue) {
-            Module._cmd_clear_order_queue();
-            document.getElementById("lblCampActionHint").textContent = "Cola de ordenes vaciada.";
-        }
-        renderAll();
-        return;
-    }
-
     if (isTacticalMode()) {
         const kl = evt.key.toLowerCase();
         if (kl === "q") { setPlayerPosture(0); return; }
         if (kl === "w") { setPlayerPosture(1); return; }
-        if (evt.key >= "1" && evt.key <= "6") {
-            const map = ["directed", "invade", "produce", "road", "city", "fortify"];
+        if (evt.key >= "1" && evt.key <= "5") {
+            const map = ["directed", "invade", "road", "city", "fortify"];
             setTacticalAction(map[Number(evt.key) - 1]);
             return;
         }
@@ -2977,7 +2970,6 @@ window.addEventListener("keyup", (evt) => {
 function setPlayerPosture(posture) {
     if (!Module._set_team_posture) return;
     Module._set_team_posture(getPlayerTeamId(), posture);
-    setUpgradePanelOpen(false);
     document.getElementById("lblCampActionHint").textContent = posture === 0
         ? "Postura: Consolidar — expansion detenida, atrincheramiento y recuperacion acelerados."
         : "Postura: Expandir — crecimiento organico controlado activado.";
@@ -3137,17 +3129,6 @@ function setupUIListeners() {
                 const parsed = JSON.parse(e.target.result);
                 if (parsed && parsed.width && parsed.height && Array.isArray(parsed.rle)) {
                     loadSerializedWorld(parsed);
-                } else if (parsed && parsed.width && parsed.height && Array.isArray(parsed.cells)) {
-                    stopSimulation();
-                    Module._init_blank_map(parsed.width, parsed.height);
-                    let maxTeam = 1;
-                    for (const c of parsed.cells) { if (c[3] > maxTeam) maxTeam = c[3]; }
-                    if (Module._ensure_team_exists) Module._ensure_team_exists(maxTeam);
-                    Module._begin_edit_transaction();
-                    for (const c of parsed.cells) Module._set_cell_exact(c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
-                    Module._commit_edit_transaction();
-                    telemetryHistory = [];
-                    refreshTeamSelectors(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
                 }
             } catch (_) {
                 alert("Formato de archivo .caworld.json no valido.");
@@ -3183,30 +3164,12 @@ function setupUIListeners() {
         if (!t) return;
         const rgb = hexToRgb(document.getElementById("inpTeamColor").value);
         Module._set_team_color(t, rgb.r, rgb.g, rgb.b);
-        Module._set_team_config(
-            t,
-            Number(document.getElementById("cfgDir0").value),
-            Number(document.getElementById("cfgDir1").value),
-            Number(document.getElementById("cfgDir2").value),
-            Number(document.getElementById("cfgDir3").value),
-            Number(document.getElementById("cfgTau").value),
-            Number(document.getElementById("cfgPeriod").value),
-            Number(document.getElementById("cfgMaxArea").value),
-            Number(document.getElementById("cfgFriction").value),
-            document.getElementById("cfgMultiDir").checked ? 1 : 0,
-            Number(document.getElementById("cfgRegen").value),
-            Number(document.getElementById("cfgMaxTroops").value),
-            document.getElementById("cfgOrganic").checked ? 1 : 0,
-            document.getElementById("cfgAutoCity").checked ? 1 : 0,
-            Number(document.getElementById("cfgEqPop").value),
-            Number(document.getElementById("cfgTransitMaxW").value),
-            Number(document.getElementById("cfgTransitK").value),
-            Number(document.getElementById("cfgSupplyRad").value),
-            Number(document.getElementById("cfgSurgeThresh").value),
-            Number(document.getElementById("cfgBattleDur").value),
-            Number(document.getElementById("cfgBattleLeth").value),
-            Number(document.getElementById("cfgDefMult").value)
-        );
+        const dirs = [0, 1, 2, 3].map(d => Number(document.getElementById(`cfgDir${d}`).value));
+        const vals = TEAM_CONFIG_FIELDS.map(f => {
+            const el = document.getElementById(f.id);
+            return f.type === "bool" ? (el.checked ? 1 : 0) : Number(el.value);
+        });
+        Module._set_team_config(t, ...dirs, ...vals);
         renderAll();
         renderTelemetry();
     });
@@ -3248,17 +3211,9 @@ function setupUIListeners() {
     });
 
     // Navegacion de modos
-    document.getElementById("btnStartSurvival").addEventListener("click", () => startSurvivalUI());
     document.getElementById("btnRandomSeed").addEventListener("click", () => {
         const rnd = Math.floor(Math.random() * 899999) + 100000;
         document.getElementById("inpSurvivalSeed").value = String(rnd);
-    });
-    document.getElementById("btnBackMenu").addEventListener("click", () => {
-        stopSimulation();
-        if (Module._reset_player_upgrades) Module._reset_player_upgrades();
-        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-        setAppMode("menu");
-        document.getElementById("mainMenuModal").classList.remove("hidden");
     });
     document.getElementById("btnEndBackMenu").addEventListener("click", () => {
         stopSimulation();
@@ -3270,18 +3225,34 @@ function setupUIListeners() {
     });
 
     // Controles de cajones tacticos y paleta
-    document.getElementById("btnToggleUpgrades").addEventListener("click", () => toggleTacticalDrawer("upgrades"));
-    document.getElementById("btnUpgradeHandle").addEventListener("click", () => toggleTacticalDrawer("upgrades"));
-    document.getElementById("btnToggleStats").addEventListener("click", () => toggleTacticalDrawer("stats"));
-    document.getElementById("btnCloseUpgrades").addEventListener("click", () => setUpgradePanelOpen(false));
-    document.getElementById("btnResearchTank").addEventListener("click", () => {
-        if (Module._cmd_research_tank && Module._cmd_research_tank(getPlayerTeamId()) === 1) {
-            setUpgradePanelOpen(false);
-            document.getElementById("lblCampActionHint").textContent = "Tanque de Ruptura investigado: ya puede fabricarlo desde cualquier ciudad.";
-            pollActionEvents(0);
-            refreshTacticalHUD();
-            renderAll();
-        }
+    document.getElementById("btnUpgradeHandle")?.addEventListener("click", () => toggleTacticalDrawer("upgrades"));
+    document.getElementById("btnToggleStats")?.addEventListener("click", () => toggleTacticalDrawer("stats"));
+    document.getElementById("btnCloseUpgrades")?.addEventListener("click", () => setUpgradePanelOpen(false));
+    document.querySelectorAll(".res-unit-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const uType = Number(btn.dataset.unit);
+            if (Module._cmd_research_unit && Module._cmd_research_unit(getPlayerTeamId(), uType) === 1) {
+                const names = { 1: "Tanque de Ruptura", 2: "Avion de Infiltracion", 5: "Artilleria de Asedio" };
+                document.getElementById("lblCampActionHint").textContent = `${names[uType] || "Unidad"} investigado: ya puede fabricarlo desde cualquier ciudad.`;
+                pollActionEvents(0);
+                refreshTacticalHUD();
+                renderAll();
+            }
+        });
+    });
+    document.getElementById("btnNextSurvivalIsland")?.addEventListener("click", () => {
+        if (!Module._next_survival_island) return;
+        stopSimulation();
+        document.getElementById("endGameModal")?.classList.add("hidden");
+        Module._next_survival_island();
+        currentSurvivalSeed = Module._get_survival_seed ? (Module._get_survival_seed() >>> 0) : currentSurvivalSeed;
+        const isl = Module._get_survival_island ? Module._get_survival_island() : 1;
+        const nats = Module._get_survival_nation_count ? Module._get_survival_nation_count() : 2;
+        lblModeBadge.textContent = `Survival · Isla ${isl} · #${currentSurvivalSeed}`;
+        document.getElementById("lblObjectiveSummary").textContent =
+            `Isla ${isl} (${nats} naciones, semilla #${currentSurvivalSeed}): ocupa todas las celdas habitables y elimina a los rivales.`;
+        lastAffordableMask = 0; lastPermUpgMask = 0;
+        resetActionFeedback(); setTacticalAction("directed"); resizeCanvas(); resetCamera(); renderAll();
     });
     document.getElementById("btnMilitaryDrills").addEventListener("click", () => {
         if (Module._cmd_military_drills && Module._cmd_military_drills(getPlayerTeamId()) === 1) {
@@ -3367,8 +3338,9 @@ function setupUIListeners() {
     canvas.addEventListener("contextmenu", (evt) => {
         if (!isTacticalMode()) return;
         evt.preventDefault();
-        if (campOriginCell) {
+        if (campOriginCell || pendingCityProd) {
             campOriginCell = null;
+            pendingCityProd = null;
             document.getElementById("lblCampActionHint").textContent = "Apuntado cancelado.";
         } else if (Module._cmd_clear_order_queue && Module._get_queued_order_count() > 0) {
             Module._cmd_clear_order_queue();
@@ -3389,10 +3361,47 @@ function setupUIListeners() {
         btn.addEventListener("click", () => setTacticalAction(btn.dataset.ctool));
     });
 
-    document.getElementById("selCampSendAmt").addEventListener("change", (e) => {
-        const costs = ["5 sum.", "12 sum.", "25 sum."];
-        const el = document.getElementById("lblCostDirected");
-        if (el) el.textContent = costs[Number(e.target.value)] || "12 sum.";
+    document.querySelectorAll("#segDispatchAmt .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll("#segDispatchAmt .seg-btn").forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            campSendLevel = Number(btn.dataset.val);
+            const costs = ["5 sum.", "12 sum.", "25 sum."];
+            const el = document.getElementById("lblCostDirected");
+            if (el) el.textContent = costs[campSendLevel] || "12 sum.";
+            renderAll();
+        });
+    });
+    const legendPop = document.getElementById("legendPopover");
+    const btnLegend = document.getElementById("btnToggleLegend");
+    btnLegend?.addEventListener("click", () => {
+        const isHidden = legendPop.classList.toggle("hidden");
+        btnLegend.classList.toggle("drawer-open", !isHidden);
+    });
+    document.getElementById("btnCloseLegend")?.addEventListener("click", () => {
+        legendPop?.classList.add("hidden");
+        btnLegend?.classList.remove("drawer-open");
+    });
+    document.getElementById("btnToggleTimeline")?.addEventListener("click", (e) => {
+        const dock = document.getElementById("timelineDock");
+        if (!dock) return;
+        const collapsed = dock.classList.toggle("collapsed");
+        e.currentTarget.textContent = collapsed ? "Expandir" : "Contraer";
+        setTimeout(resizeCanvas, 200);
+    });
+    document.getElementById("actionFeed")?.addEventListener("click", (evt) => {
+        const item = evt.target.closest(".feed-item");
+        if (!item || !Module._get_action_event_count) return;
+        const items = Array.from(evt.currentTarget.querySelectorAll(".feed-item"));
+        const idx = items.indexOf(item);
+        const cnt = Module._get_action_event_count();
+        if (idx >= 0 && cnt > 0) {
+            const arr = new Int32Array(Module.HEAP32.buffer, Module._get_action_event_ptr(), cnt * 5);
+            const revIdx = Math.max(0, cnt - 1 - idx);
+            camPanX = canvas.width / 2 - (arr[revIdx * 5 + 3] + 0.5) * camZoom;
+            camPanY = canvas.height / 2 - (arr[revIdx * 5 + 4] + 0.5) * camZoom;
+            renderAll();
+        }
     });
 
     document.getElementById("btnCancelCityFound").addEventListener("click", () => {
@@ -3406,7 +3415,6 @@ function setupUIListeners() {
         btn.addEventListener("click", () => {
             const s = Number(btn.dataset.stat);
             if (Module._cmd_buy_upgrade(s) === 1) {
-                setUpgradePanelOpen(false);
                 pollActionEvents(0);
                 refreshTacticalHUD();
                 renderAll();
@@ -3448,10 +3456,11 @@ Module.onRuntimeInitialized = () => {
     renderAll();
 };
 
-// === Puente de Menu Principal estilo Dominio Celular, Campana con Salto y Sandbox Interoperable ===
-(function setupDominioMenuAndSandboxBridge() {
+// === Menu Principal, Campana, Sandbox Interoperable, Autoguardado por Modo y Pausa del Sistema ===
+(function setupMenusAutosaveAndPause() {
     const CAMP_PROG_KEY = "ca_campaign_progress_v1";
-    const LEGACY_SB_ID = 'btnStartSandbox';
+    const STORE_KEY = "ca_autosave_sessions_v2";
+    const LEGACY_KEY = "ca_autosave_session_v1";
     const CAMP_META = [
         { id: 1, name: "Nivel 1 · Valle Inicial", desc: "Escenario introductorio con frente claro para dominar posturas, excedente e invasiones." },
         { id: 2, name: "Nivel 2 · Corredores Fortificados", desc: "Defensas reforzadas ideales para combinar Artilleria de Asedio y Aviones de Infiltracion." },
@@ -3459,369 +3468,11 @@ Module.onRuntimeInitialized = () => {
         { id: 4, name: "Nivel 4 · Hegemonia Total", desc: "Despliegue completo de escala territorial, operaciones de excedente y contrajuego." }
     ];
 
-    let campProg = { unlocked: 1, completed: [], skipped: [] };
-    try {
-        const parsed = JSON.parse(localStorage.getItem(CAMP_PROG_KEY) || "{}");
-        if (parsed && typeof parsed === "object") {
-            campProg.unlocked = Number(parsed.unlocked) || 1;
-            campProg.completed = Array.isArray(parsed.completed) ? parsed.completed : [];
-            campProg.skipped = Array.isArray(parsed.skipped) ? parsed.skipped : [];
-        }
-    } catch {}
-
     let sandboxBackupSnap = null;
-    let playingFromSandbox = false;
     let menuDemoTimer = null;
-
-    function saveCampProg() {
-        try { localStorage.setItem(CAMP_PROG_KEY, JSON.stringify(campProg)); } catch {}
-    }
-
-    function hideAllMenuModals() {
-        ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal", "guideModal", "endGameModal"].forEach(id => {
-            document.getElementById(id)?.classList.add("hidden");
-        });
-    }
-
-    function stopMenuDemo() {
-        if (menuDemoTimer) { clearInterval(menuDemoTimer); menuDemoTimer = null; }
-    }
-
-    function startMenuDemo() {
-        if (typeof Module === "undefined" || typeof Module._init_idle_demo !== "function") return;
-        try {
-            if (typeof stopSimulation === "function") stopSimulation();
-            Module._init_idle_demo();
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof renderAll === "function") renderAll();
-        } catch (err) {
-            console.error("Error inicializando demo de fondo:", err);
-            return;
-        }
-        stopMenuDemo();
-        menuDemoTimer = setInterval(() => {
-            const inMenus = ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal", "guideModal"]
-                .some(id => {
-                    const el = document.getElementById(id);
-                    return el && !el.classList.contains("hidden");
-                });
-            if (!inMenus) { stopMenuDemo(); return; }
-            try {
-                if (Module._get_campaign_status && Module._get_campaign_status() !== 0) Module._init_idle_demo();
-                Module._step_batch(1, 0);
-                if (typeof renderAll === "function") renderAll();
-            } catch {
-                stopMenuDemo();
-            }
-        }, 220);
-    }
-
-    function launchCampaignSafe(levelId) {
-        stopMenuDemo();
-        hideAllMenuModals();
-        playingFromSandbox = false;
-        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-        try {
-            if (typeof startCampaignLevelUI === "function") { startCampaignLevelUI(levelId); return; }
-            if (typeof stopSimulation === "function") stopSimulation();
-            if (typeof setAppMode === "function") setAppMode("campaign");
-            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = `Campana · Nivel ${levelId}`;
-            Module._init_campaign_level(levelId);
-            if (typeof lastAffordableMask !== "undefined") lastAffordableMask = 0;
-            if (typeof resetActionFeedback === "function") resetActionFeedback();
-            if (typeof setTacticalAction === "function") setTacticalAction("directed");
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof renderAll === "function") renderAll();
-        } catch (err) {
-            console.error("Error al iniciar Campana:", err);
-        }
-    }
-
-    function launchSandboxSafe() {
-        stopMenuDemo();
-        hideAllMenuModals();
-        playingFromSandbox = false;
-        document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-        try {
-            if (typeof stopSimulation === "function") stopSimulation();
-            if (typeof enterSandboxModeUI === "function") { enterSandboxModeUI(); injectSandboxBridgeUI(); return; }
-            const legacyBtn = LEGACY_SB_ID ? document.getElementById(LEGACY_SB_ID) : null;
-            if (legacyBtn && legacyBtn.id !== "btnMenuOpenSandbox") {
-                legacyBtn.click();
-            } else {
-                if (typeof setAppMode === "function") setAppMode("sandbox");
-                if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Sandbox";
-                Module._init_sandbox(64, 48);
-                if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
-                if (typeof resizeCanvas === "function") resizeCanvas();
-                if (typeof resetCamera === "function") resetCamera();
-                if (typeof renderAll === "function") renderAll();
-            }
-            hideAllMenuModals();
-            injectSandboxBridgeUI();
-        } catch (err) {
-            console.error("Error al abrir Sandbox:", err);
-        }
-    }
-
-    function downloadCurrentMap() {
-        const snap = serializeCurrentWorld();
-        const blob = new Blob([JSON.stringify(snap)], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `mapa_tick_${Module._get_tick()}.caworld.json`;
-        a.click();
-    }
-
-    function renderCampaignGrid() {
-        try {
-            const parsed = JSON.parse(localStorage.getItem(CAMP_PROG_KEY) || "{}");
-            if (parsed && typeof parsed === "object") {
-                campProg.unlocked = Number(parsed.unlocked) || 1;
-                campProg.completed = Array.isArray(parsed.completed) ? parsed.completed : [];
-                campProg.skipped = Array.isArray(parsed.skipped) ? parsed.skipped : [];
-            }
-        } catch {}
-        const grid = document.getElementById("dcCampaignGrid");
-        if (!grid) return;
-        grid.innerHTML = "";
-        CAMP_META.forEach(lv => {
-            const done = campProg.completed.includes(lv.id);
-            const skipped = campProg.skipped.includes(lv.id);
-            const unlocked = lv.id <= campProg.unlocked;
-            const card = document.createElement("div");
-            card.className = "dc-lv-card";
-            card.innerHTML = `
-                <div class="dc-lv-row"><strong>${lv.name}</strong><span class="dc-badge">${done ? "Completado" : skipped ? "Saltado" : unlocked ? "Disponible" : "Bloqueado"}</span></div>
-                <div class="dc-card-desc">${lv.desc}</div>
-                <div class="dc-lv-row">
-                    <button class="primary" data-play="${lv.id}" ${unlocked ? "" : "disabled"}>Jugar</button>
-                    ${(!done && lv.id < 4) ? `<button data-skip="${lv.id}">Saltar Nivel</button>` : ""}
-                </div>
-            `;
-            card.querySelector("[data-play]").onclick = () => launchCampaignSafe(lv.id);
-            const skipBtn = card.querySelector("[data-skip]");
-            if (skipBtn) {
-                skipBtn.onclick = () => {
-                    if (!campProg.skipped.includes(lv.id)) campProg.skipped.push(lv.id);
-                    campProg.unlocked = Math.max(campProg.unlocked, lv.id + 1);
-                    saveCampProg();
-                    renderCampaignGrid();
-                };
-            }
-            grid.appendChild(card);
-        });
-    }
-
-    function injectSandboxBridgeUI() {
-        const editorTab = document.getElementById("tabEditor") || document.querySelector(".tab-panel");
-        if (!editorTab || document.getElementById("sbBridgeBox")) return;
-        const box = document.createElement("div");
-        box.id = "sbBridgeBox";
-        box.className = "sb-bridge-box";
-        box.innerHTML = `
-            <div class="group-title" style="margin:0;">Puente Tactico y Generadores</div>
-            <button id="btnSbPlayCurrent" class="primary">Jugar este mapa</button>
-            <div style="display:flex; gap:6px;">
-                <select id="selSbCampLv" style="flex:1;">
-                    <option value="1">Campana Nivel 1</option>
-                    <option value="2">Campana Nivel 2</option>
-                    <option value="3">Campana Nivel 3</option>
-                    <option value="4">Campana Nivel 4</option>
-                </select>
-                <button id="btnSbLoadCamp">Cargar</button>
-            </div>
-            <div style="display:flex; gap:6px;">
-                <input id="inpSbSurvSeed" type="number" value="2026" min="1" style="flex:1;" />
-                <button id="btnSbLoadSurv">Semilla</button>
-            </div>
-            <div style="display:flex; gap:6px;">
-                <button id="btnSbSaveSnap" style="flex:1;">Guardar Mapa</button>
-                <button id="btnSbImportSnap" style="flex:1;">Abrir Mapa</button>
-            </div>
-        `;
-        editorTab.prepend(box);
-
-        document.getElementById("btnSbPlayCurrent").onclick = () => {
-            if (typeof stopSimulation === "function") stopSimulation();
-            sandboxBackupSnap = serializeCurrentWorld();
-            playingFromSandbox = true;
-            Module._start_campaign_from_current(1, 0);
-            if (typeof setAppMode === "function") setAppMode("campaign");
-            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Sandbox · Partida";
-            document.getElementById("btnBackToSandbox")?.classList.remove("hidden");
-            if (typeof resetActionFeedback === "function") resetActionFeedback();
-            if (typeof setTacticalAction === "function") setTacticalAction("directed");
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof stopSimulation === "function") stopSimulation();
-            if (typeof renderAll === "function") renderAll();
-        };
-        document.getElementById("btnSbLoadCamp").onclick = () => {
-            if (typeof stopSimulation === "function") stopSimulation();
-            Module._sandbox_load_campaign(Number(document.getElementById("selSbCampLv").value));
-            telemetryHistory = [];
-            if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof recordTelemetryPoint === "function") recordTelemetryPoint();
-            if (typeof renderTimelineTree === "function") renderTimelineTree();
-            if (typeof renderAll === "function") renderAll();
-        };
-        document.getElementById("btnSbLoadSurv").onclick = () => {
-            if (typeof stopSimulation === "function") stopSimulation();
-            const s = (Number(document.getElementById("inpSbSurvSeed").value) >>> 0) || 2026;
-            Module._sandbox_load_survival(s);
-            telemetryHistory = [];
-            if (typeof refreshTeamSelectors === "function") refreshTeamSelectors();
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof recordTelemetryPoint === "function") recordTelemetryPoint();
-            if (typeof renderTimelineTree === "function") renderTimelineTree();
-            if (typeof renderAll === "function") renderAll();
-        };
-        document.getElementById("btnSbSaveSnap").onclick = downloadCurrentMap;
-        document.getElementById("btnSbImportSnap").onclick = () => {
-            const inp = document.createElement("input");
-            inp.type = "file"; inp.accept = ".json";
-            inp.onchange = async () => {
-                if (!inp.files[0]) return;
-                try {
-                    const data = JSON.parse(await inp.files[0].text());
-                    if (typeof stopSimulation === "function") stopSimulation();
-                    if (data && Array.isArray(data.rle) && typeof loadSerializedWorld === "function") {
-                        loadSerializedWorld(data);
-                    } else {
-                        loadSerializedWorld(data);
-                    }
-                } catch (err) {
-                    console.error("Error importando mapa:", err);
-                }
-            };
-            inp.click();
-        };
-    }
-
-    let wired = false;
-    function wireDominioUI() {
-        if (wired) return;
-        wired = true;
-
-        const mm = document.getElementById("mainMenuModal");
-        const cm = document.getElementById("campaignSelectModal");
-        const sm = document.getElementById("survivalLobbyModal");
-        const gm = document.getElementById("guideModal");
-
-        document.getElementById("btnMenuOpenCampaign")?.addEventListener("click", () => {
-            renderCampaignGrid();
-            hideAllMenuModals();
-            cm?.classList.remove("hidden");
-        });
-        document.getElementById("btnCloseCampaignModal")?.addEventListener("click", () => {
-            hideAllMenuModals();
-            mm?.classList.remove("hidden");
-        });
-        document.getElementById("btnMenuOpenSurvival")?.addEventListener("click", () => {
-            hideAllMenuModals();
-            sm?.classList.remove("hidden");
-        });
-        document.getElementById("btnCloseSurvivalModal")?.addEventListener("click", () => {
-            hideAllMenuModals();
-            mm?.classList.remove("hidden");
-        });
-        document.getElementById("btnStartSurvival")?.addEventListener("click", () => {
-            stopMenuDemo();
-            sm?.classList.add("hidden");
-            playingFromSandbox = false;
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-        });
-        document.getElementById("btnMenuOpenSandbox")?.addEventListener("click", launchSandboxSafe);
-        document.getElementById("btnMenuOpenTutorial")?.addEventListener("click", () => {
-            stopMenuDemo();
-            hideAllMenuModals();
-            playingFromSandbox = false;
-            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
-            if (typeof stopSimulation === "function") stopSimulation();
-            if (typeof setAppMode === "function") setAppMode("campaign");
-            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Tutorial Interactivo";
-            const objEl = document.getElementById("lblObjectiveSummary");
-            if (objEl) objEl.textContent = "Tutorial Interactivo (Nivel 0): completa las 5 fases y captura la capital enemiga.";
-            if (Module._init_tutorial) Module._init_tutorial();
-            if (typeof lastAffordableMask !== "undefined") lastAffordableMask = 0;
-            if (typeof resetActionFeedback === "function") resetActionFeedback();
-            if (typeof setTacticalAction === "function") setTacticalAction("directed");
-            if (typeof resizeCanvas === "function") resizeCanvas();
-            if (typeof resetCamera === "function") resetCamera();
-            if (typeof renderAll === "function") renderAll();
-        });
-        document.getElementById("btnTutorialNext")?.addEventListener("click", () => {
-            if (Module._get_tutorial_phase && Module._set_tutorial_phase) {
-                const cur = Module._get_tutorial_phase();
-                if (cur > 0 && cur < 5) { Module._set_tutorial_phase(cur + 1); renderAll(); }
-            }
-        });
-        document.getElementById("btnMenuOpenGuide")?.addEventListener("click", () => {
-            hideAllMenuModals();
-            gm?.classList.remove("hidden");
-        });
-        document.getElementById("btnCloseGuideModal")?.addEventListener("click", () => {
-            hideAllMenuModals();
-            mm?.classList.remove("hidden");
-        });
-
-        document.querySelectorAll(".dc-tab").forEach(btn => {
-            btn.addEventListener("click", () => {
-                document.querySelectorAll(".dc-tab").forEach(x => x.classList.remove("active"));
-                document.querySelectorAll(".dc-tab-body").forEach(x => x.classList.remove("active"));
-                btn.classList.add("active");
-                document.getElementById(btn.dataset.gtab)?.classList.add("active");
-            });
-        });
-
-        document.getElementById("btnSaveMatchMap")?.addEventListener("click", downloadCurrentMap);
-        document.getElementById("btnBackToSandbox")?.addEventListener("click", () => {
-            if (typeof stopSimulation === "function") stopSimulation();
-            playingFromSandbox = false;
-            document.getElementById("btnBackToSandbox").classList.add("hidden");
-            if (typeof setAppMode === "function") setAppMode("sandbox");
-            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = "Sandbox";
-            if (sandboxBackupSnap) loadSerializedWorld(sandboxBackupSnap);
-        });
-
-        injectSandboxBridgeUI();
-
-        if (mm) {
-            const obs = new MutationObserver(() => {
-                if (!mm.classList.contains("hidden")) startMenuDemo();
-            });
-            obs.observe(mm, { attributes: true, attributeFilter: ["class"] });
-        }
-    }
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", wireDominioUI, { once: true });
-    } else {
-        wireDominioUI();
-    }
-
-    const waitReady = setInterval(() => {
-        if (typeof Module !== "undefined" && typeof Module._init_idle_demo === "function") {
-            clearInterval(waitReady);
-            const mm = document.getElementById("mainMenuModal");
-            if (mm && !mm.classList.contains("hidden")) startMenuDemo();
-        }
-    }, 150);
-})();
-
-
-// === Autoguardado Persistente por Modo, Menu de Pausa y Fondo de 4 Bots ===
-(function setupAutosaveAndTitleScreen() {
-    const STORE_KEY = "ca_autosave_sessions_v2";
-    const LEGACY_KEY = "ca_autosave_session_v1";
     let lastAutosavedTick = -1;
     let lastAutosavedMode = "";
+    let lastSaveClockStr = "Sin guardar aun";
 
     function readStore() {
         try {
@@ -3845,30 +3496,36 @@ Module.onRuntimeInitialized = () => {
     }
 
     function writeStore(store) {
-        try {
-            localStorage.setItem(STORE_KEY, JSON.stringify(store));
-        } catch (err) {
-            console.warn("No se pudo escribir el autoguardado:", err);
-        }
+        try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch {}
     }
 
-    function buildSessionMeta() {
-        const pTeam = typeof getPlayerTeamId === "function" ? getPlayerTeamId() : 1;
-        const upgrades = [];
-        for (let i = 0; i < 6; i++) upgrades.push(Module._get_upgrade_level ? Module._get_upgrade_level(i) : 0);
-        return {
-            mode: appGameMode,
-            modeCode: appGameMode === "campaign" ? 1 : (appGameMode === "survival" ? 2 : 0),
-            campaignLevel: Module._get_campaign_level ? Module._get_campaign_level() : 0,
-            survivalSeed: typeof currentSurvivalSeed !== "undefined" ? currentSurvivalSeed : 2026,
-            tick: Module._get_tick ? Module._get_tick() : 0,
-            treasury: Module._get_team_treasury ? Module._get_team_treasury(pTeam) : 0,
-            hangarLevel: Module._get_hangar_level ? Module._get_hangar_level() : 0,
-            posture: Module._get_team_posture ? Module._get_team_posture(pTeam) : 0,
-            autoCity: Module._get_player_auto_city ? Module._get_player_auto_city() : 0,
-            upgrades,
-            badge: (typeof lblModeBadge !== "undefined" && lblModeBadge) ? lblModeBadge.textContent : appGameMode
-        };
+    function hideAllMenuModals() {
+        ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal", "guideModal", "endGameModal", "pauseMenuModal"].forEach(id => {
+            document.getElementById(id)?.classList.add("hidden");
+        });
+    }
+
+    function stopMenuDemo() {
+        if (menuDemoTimer) { clearInterval(menuDemoTimer); menuDemoTimer = null; }
+    }
+    window.stopMenuDemo = stopMenuDemo;
+
+    function startMenuDemo() {
+        if (typeof Module === "undefined" || !Module._init_menu_demo_4bots) return;
+        stopSimulation();
+        const seed = ((Date.now() & 0xffffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+        Module._init_menu_demo_4bots(seed || 1337);
+        resizeCanvas();
+        resetCamera();
+        renderAll();
+        stopMenuDemo();
+        menuDemoTimer = setInterval(() => {
+            const inMenus = ["mainMenuModal", "campaignSelectModal", "survivalLobbyModal"]
+                .some(id => { const el = document.getElementById(id); return el && !el.classList.contains("hidden"); });
+            if (!inMenus) { stopMenuDemo(); return; }
+            Module._step_batch(1, 0);
+            renderAll();
+        }, 220);
     }
 
     function saveAutosaveNow() {
@@ -3877,29 +3534,45 @@ Module.onRuntimeInitialized = () => {
         if (Module._get_tutorial_phase && Module._get_tutorial_phase() > 0) return false;
         if (appGameMode !== "sandbox" && Module._get_campaign_status && Module._get_campaign_status() !== 0) return false;
         try {
-            const meta = buildSessionMeta();
+            const pTeam = getPlayerTeamId();
+            const upgrades = [];
+            for (let i = 0; i < 6; i++) upgrades.push(Module._get_upgrade_level ? Module._get_upgrade_level(i) : 0);
+            const meta = {
+                mode: appGameMode,
+                modeCode: appGameMode === "campaign" ? 1 : (appGameMode === "survival" ? 2 : 0),
+                campaignLevel: Module._get_campaign_level ? Module._get_campaign_level() : 0,
+                survivalSeed: currentSurvivalSeed,
+                survivalIsland: Module._get_survival_island ? Module._get_survival_island() : 1,
+                researched: [
+                    Module._is_unit_researched ? Module._is_unit_researched(pTeam, 2) : 0,
+                    Module._is_unit_researched ? Module._is_unit_researched(pTeam, 5) : 0,
+                    Module._is_unit_researched ? Module._is_unit_researched(pTeam, 1) : 0
+                ],
+                tick: Module._get_tick(),
+                treasury: Module._get_team_treasury(pTeam),
+                hangarLevel: Module._get_hangar_level ? Module._get_hangar_level() : 0,
+                posture: Module._get_team_posture ? Module._get_team_posture(pTeam) : 0,
+                autoCity: Module._get_player_auto_city ? Module._get_player_auto_city() : 0,
+                upgrades,
+                badge: lblModeBadge ? lblModeBadge.textContent : appGameMode
+            };
             const store = readStore();
             store.sessions[meta.mode] = { meta, world: serializeCurrentWorld(), ts: Date.now() };
             store.lastMode = meta.mode;
             writeStore(store);
             lastAutosavedTick = meta.tick;
             lastAutosavedMode = meta.mode;
+            lastSaveClockStr = new Date().toTimeString().slice(0, 8);
             return true;
-        } catch (err) {
-            console.warn("Error al guardar sesion:", err);
-            return false;
-        }
+        } catch { return false; }
     }
-
-    window.saveCurrentSessionAutosave = saveAutosaveNow;
 
     function clearAutosaveForMode(mode) {
         const store = readStore();
         if (mode && store.sessions[mode]) delete store.sessions[mode];
         const remaining = Object.keys(store.sessions);
-        if (remaining.length === 0) {
-            store.lastMode = null;
-        } else if (!store.lastMode || !store.sessions[store.lastMode]) {
+        if (remaining.length === 0) store.lastMode = null;
+        else if (!store.lastMode || !store.sessions[store.lastMode]) {
             remaining.sort((a, b) => (store.sessions[b].ts || 0) - (store.sessions[a].ts || 0));
             store.lastMode = remaining[0];
         }
@@ -3918,31 +3591,23 @@ Module.onRuntimeInitialized = () => {
         const lbl = document.getElementById("lblContinueMeta");
         const otherRow = document.getElementById("otherSavesRow");
         if (!btn || !lbl) return;
-
         const store = readStore();
-        const modes = Object.keys(store.sessions || {}).filter(k => store.sessions[k] && store.sessions[k].meta && store.sessions[k].world);
+        const modes = Object.keys(store.sessions || {}).filter(k => store.sessions[k]?.meta && store.sessions[k]?.world);
         if (modes.length === 0) {
             btn.classList.add("hidden");
             if (otherRow) { otherRow.innerHTML = ""; otherRow.classList.add("hidden"); }
             return;
         }
-
         const primaryMode = (store.lastMode && store.sessions[store.lastMode]) ? store.lastMode : modes[0];
-        const primary = store.sessions[primaryMode];
         btn.dataset.resumeMode = primaryMode;
-        lbl.textContent = formatMetaTag(primary.meta);
+        lbl.textContent = formatMetaTag(store.sessions[primaryMode].meta);
         btn.classList.remove("hidden");
-
         if (otherRow) {
             const others = modes.filter(m => m !== primaryMode);
             if (others.length === 0) {
-                otherRow.innerHTML = "";
-                otherRow.classList.add("hidden");
+                otherRow.innerHTML = ""; otherRow.classList.add("hidden");
             } else {
-                otherRow.innerHTML = others.map(m => {
-                    const meta = store.sessions[m].meta;
-                    return `<button class="vg-other-save-pill" data-resume-mode="${m}">Retomar ${formatMetaTag(meta)}</button>`;
-                }).join("");
+                otherRow.innerHTML = others.map(m => `<button class="vg-other-save-pill" data-resume-mode="${m}">Retomar ${formatMetaTag(store.sessions[m].meta)}</button>`).join("");
                 otherRow.classList.remove("hidden");
                 otherRow.querySelectorAll(".vg-other-save-pill").forEach(pill => {
                     pill.addEventListener("click", () => restoreFromMode(pill.dataset.resumeMode));
@@ -3953,14 +3618,12 @@ Module.onRuntimeInitialized = () => {
 
     function restoreFromMode(mode) {
         const store = readStore();
-        const saved = store.sessions && store.sessions[mode];
-        if (!saved || !saved.meta || !saved.world) return false;
+        const saved = store.sessions?.[mode];
+        if (!saved?.meta || !saved?.world) return false;
         const m = saved.meta;
-
-        if (typeof stopMenuDemo === "function") stopMenuDemo();
+        stopMenuDemo();
         stopSimulation();
         loadSerializedWorld(saved.world);
-
         if (m.mode === "campaign" || m.mode === "survival") {
             Module._start_campaign_from_current(1, 0);
             if (Array.isArray(m.upgrades)) {
@@ -3971,289 +3634,324 @@ Module.onRuntimeInitialized = () => {
             if (Module._restore_session_meta) {
                 Module._restore_session_meta(m.modeCode, m.campaignLevel, m.survivalSeed, m.tick, m.treasury, m.hangarLevel, m.posture, m.autoCity);
             }
-            if (m.mode === "survival" && typeof currentSurvivalSeed !== "undefined") currentSurvivalSeed = m.survivalSeed;
+            if (m.mode === "survival") {
+                currentSurvivalSeed = m.survivalSeed;
+                if (Module._set_survival_island) Module._set_survival_island(m.survivalIsland || 1);
+            }
+            if (Array.isArray(m.researched) && Module._set_unit_researched) {
+                Module._set_unit_researched(1, 2, m.researched[0] ? 1 : 0);
+                Module._set_unit_researched(1, 5, m.researched[1] ? 1 : 0);
+                Module._set_unit_researched(1, 1, m.researched[2] ? 1 : 0);
+            }
             setAppMode(m.mode);
-            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = m.badge || m.mode;
+            if (lblModeBadge) lblModeBadge.textContent = m.badge || m.mode;
             setTacticalAction("directed");
         } else {
             setAppMode("sandbox");
         }
-
         store.lastMode = mode;
         writeStore(store);
         lastAutosavedTick = m.tick;
         lastAutosavedMode = mode;
-
-        document.getElementById("mainMenuModal")?.classList.add("hidden");
-        document.getElementById("pauseMenuModal")?.classList.add("hidden");
+        hideAllMenuModals();
         resizeCanvas();
         resetCamera();
         renderAll();
         return true;
     }
 
-    function openPauseMenu() {
-        if (appGameMode === "menu") return;
-        stopSimulation();
-        if (typeof stopMenuDemo === "function") stopMenuDemo();
-        saveAutosaveNow();
-        document.getElementById("mainMenuModal")?.classList.add("hidden");
-        const pm = document.getElementById("pauseMenuModal");
-        pm?.classList.remove("hidden");
-    }
-    window.openSystemPauseMenu = openPauseMenu;
-
-    function wireTitleAndPause() {
-        // Interceptar en fase de captura para bloquear cualquier listener heredado que abra el menu principal
-        document.addEventListener("click", (evt) => {
-            if (evt.target && evt.target.closest && evt.target.closest("#btnBackMenu")) {
-                evt.preventDefault();
-                evt.stopImmediatePropagation();
-                openPauseMenu();
-            }
-        }, true);
-
-        document.getElementById("btnPauseResume")?.addEventListener("click", () => {
-            document.getElementById("pauseMenuModal")?.classList.add("hidden");
-            renderAll();
-        });
-
-        document.getElementById("btnPauseSaveMap")?.addEventListener("click", () => {
-            const blob = new Blob([JSON.stringify(serializeCurrentWorld(), null, 2)], { type: "application/json" });
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
-            a.download = `mapa_tick_${Module._get_tick()}.caworld.json`;
-            a.click();
-        });
-
-        document.getElementById("btnPauseRestart")?.addEventListener("click", () => {
-            document.getElementById("pauseMenuModal")?.classList.add("hidden");
-            if (appGameMode === "survival") startSurvivalUI(currentSurvivalSeed);
-            else if (appGameMode === "campaign") startCampaignLevelUI(Module._get_campaign_level() || 1);
-        });
-
-        document.getElementById("btnPauseToMain")?.addEventListener("click", () => {
-            stopSimulation();
-            saveAutosaveNow();
-            document.getElementById("pauseMenuModal")?.classList.add("hidden");
-            setAppMode("menu");
-            refreshContinueButton();
-            document.getElementById("mainMenuModal")?.classList.remove("hidden");
-        });
-
-        document.getElementById("btnMenuContinue")?.addEventListener("click", (e) => {
-            const mode = e.currentTarget.dataset.resumeMode || readStore().lastMode;
-            if (mode) restoreFromMode(mode);
-        });
-
-        const descEl = document.getElementById("lblMenuHoverDesc");
-        document.querySelectorAll(".vg-nav-btn").forEach(btn => {
-            const updateDesc = () => { if (descEl && btn.dataset.desc) descEl.textContent = btn.dataset.desc; };
-            btn.addEventListener("mouseenter", updateDesc);
-            btn.addEventListener("focus", updateDesc);
-        });
-
-        document.getElementById("btnEndBackMenu")?.addEventListener("click", () => {
-            clearAutosaveForMode(appGameMode);
-        });
-
-        setInterval(() => {
-            if (typeof Module === "undefined" || !Module._get_tick) return;
-            if (appGameMode === "menu") return;
-            const tk = Module._get_tick();
-            if (tk > 0 && (appGameMode !== lastAutosavedMode || tk - lastAutosavedTick >= 25 || lastAutosavedTick < 0)) {
-                saveAutosaveNow();
-            }
-        }, 2500);
-
-        window.addEventListener("beforeunload", () => {
-            if (appGameMode !== "menu") saveAutosaveNow();
-        });
-
-        refreshContinueButton();
-    }
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", wireTitleAndPause, { once: true });
-    } else {
-        wireTitleAndPause();
-    }
-
-    // Reemplazar _init_idle_demo por la batalla aleatoria de 4 equipos con 4 bots distintos
-    const waitDemoHook = setInterval(() => {
-        if (typeof Module !== "undefined" && typeof Module._init_menu_demo_4bots === "function") {
-            clearInterval(waitDemoHook);
-            Module._init_idle_demo = () => {
-                const seed = ((Date.now() & 0xffffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
-                Module._init_menu_demo_4bots(seed || 1337);
-            };
-            refreshContinueButton();
-            if (typeof appGameMode !== "undefined" && appGameMode === "menu") {
-                Module._init_idle_demo();
-                if (typeof resizeCanvas === "function") resizeCanvas();
-                if (typeof resetCamera === "function") resetCamera();
-                if (typeof renderAll === "function") renderAll();
-            }
-        }
-    }, 100);
-})();
-
-// === Actualizacion Dinamica del Menu de Pausa del Sistema y Guia de Referencia ===
-(function enhanceSystemPauseAndGuide() {
-    let lastSaveClockStr = "Sin guardar aun";
-
-    function formatClockNow() {
-        return new Date().toTimeString().slice(0, 8);
-    }
-
-    function closeAllSecondaryPopups() {
-        if (typeof closeCityPopup === "function") closeCityPopup();
-        if (typeof setUpgradePanelOpen === "function") setUpgradePanelOpen(false);
-        document.getElementById("guideModal")?.classList.add("hidden");
-        document.getElementById("mainMenuModal")?.classList.add("hidden");
-    }
-
     function updateSystemPauseMetrics() {
-        if (typeof Module === "undefined" || !Module._get_tick) return;
-        const pTeam = typeof getPlayerTeamId === "function" ? getPlayerTeamId() : 1;
+        const pTeam = getPlayerTeamId();
         const tk = Module._get_tick();
-        const w = Module._get_width ? Module._get_width() : 1;
-        const h = Module._get_height ? Module._get_height() : 1;
-        const area = Module._get_team_area ? Module._get_team_area(pTeam) : 0;
-        const pct = Math.min(100, Math.round((area * 100) / Math.max(1, w * h)));
+        const area = Module._get_team_area(pTeam);
+        const pct = Math.min(100, Math.round((area * 100) / Math.max(1, Module._get_width() * Module._get_height())));
         const coh = Module._get_team_cohesion ? Module._get_team_cohesion(pTeam) : 100;
         const colT = Module._get_team_collapse_ticks ? Module._get_team_collapse_ticks(pTeam) : 0;
-        const treas = Module._get_team_treasury ? Math.floor(Module._get_team_treasury(pTeam)) : 0;
+        const treas = Math.floor(Module._get_team_treasury(pTeam));
         const cap = Module._get_team_supply_cap ? Module._get_team_supply_cap(pTeam) : 350;
-        const inc = Module._get_team_income ? Module._get_team_income(pTeam) : 0;
+        const inc = Module._get_team_income(pTeam);
 
-        const modeEl = document.getElementById("lblPauseModeTag");
-        if (modeEl && typeof lblModeBadge !== "undefined" && lblModeBadge) {
-            modeEl.textContent = lblModeBadge.textContent || appGameMode;
-        }
-        const tkEl = document.getElementById("lblPauseTick");
-        if (tkEl) tkEl.textContent = `Tick ${tk}`;
-
-        const terEl = document.getElementById("lblPauseTerritory");
-        if (terEl) terEl.textContent = `${pct}% (${area} celdas)`;
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        setTxt("lblPauseModeTag", lblModeBadge ? lblModeBadge.textContent : appGameMode);
+        setTxt("lblPauseTick", `Tick ${tk}`);
+        setTxt("lblPauseTerritory", `${pct}% (${area} celdas)`);
+        setTxt("lblPauseAutosaveStatus", `Autoguardado · Ultimo: ${lastSaveClockStr} (Tick ${tk})`);
 
         const cohEl = document.getElementById("lblPauseCohesion");
         if (cohEl) {
             cohEl.textContent = colT > 0 ? `${coh}% · COLAPSO (${colT}t)` : `${coh}%`;
             cohEl.className = "sys-metric-val " + (colT > 0 || coh < 35 ? "danger" : (coh < 65 ? "warn" : "good"));
         }
-
         const supEl = document.getElementById("lblPauseSupply");
         if (supEl) {
-            const sign = inc >= 0 ? "+" : "";
-            supEl.textContent = `${treas}/${cap} (${sign}${inc.toFixed(1)}/t)`;
+            supEl.textContent = `${treas}/${cap} (${inc >= 0 ? "+" : ""}${inc.toFixed(1)}/t)`;
             supEl.className = "sys-metric-val " + (inc < 0 ? "danger" : (treas > cap ? "warn" : "good"));
         }
-
-        const saveEl = document.getElementById("lblPauseAutosaveStatus");
-        if (saveEl) {
-            saveEl.textContent = `Autoguardado · Ultimo: ${lastSaveClockStr} (Tick ${tk})`;
-        }
-
         const restartBtn = document.getElementById("btnPauseRestart");
-        if (restartBtn) {
-            restartBtn.style.display = (appGameMode === "campaign" || appGameMode === "survival") ? "flex" : "none";
-        }
+        if (restartBtn) restartBtn.style.display = (appGameMode === "campaign" || appGameMode === "survival") ? "flex" : "none";
     }
 
-    function openGuideModal() {
-        document.getElementById("guideModal")?.classList.remove("hidden");
-    }
-
-    function closeGuideModal() {
+    function openSystemPauseMenu() {
+        if (appGameMode === "menu") return;
+        stopSimulation();
+        stopMenuDemo();
+        closeTacticalDrawers();
+        saveAutosaveNow();
+        document.getElementById("mainMenuModal")?.classList.add("hidden");
         document.getElementById("guideModal")?.classList.add("hidden");
+        updateSystemPauseMetrics();
+        document.getElementById("pauseMenuModal")?.classList.remove("hidden");
     }
 
-    function bindEnhancedUI() {
-        ["btnMenuOpenGuide", "btnPauseOpenGuide"].forEach(id => {
-            const el = document.getElementById(id);
-            if (!el) return;
-            const clone = el.cloneNode(true);
-            el.parentNode.replaceChild(clone, el);
-            clone.addEventListener("click", openGuideModal);
-        });
+    function downloadCurrentMap() {
+        const blob = new Blob([JSON.stringify(serializeCurrentWorld(), null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `mapa_tick_${Module._get_tick()}.caworld.json`;
+        a.click();
+    }
 
-        document.getElementById("btnCloseGuide")?.addEventListener("click", closeGuideModal);
-        document.getElementById("guideModal")?.addEventListener("click", (e) => {
-            if (e.target.id === "guideModal") closeGuideModal();
+    function renderCampaignGrid() {
+        let prog = { unlocked: 1, completed: [], skipped: [] };
+        try {
+            const p = JSON.parse(localStorage.getItem(CAMP_PROG_KEY) || "{}");
+            prog.unlocked = Number(p.unlocked) || 1;
+            prog.completed = Array.isArray(p.completed) ? p.completed : [];
+            prog.skipped = Array.isArray(p.skipped) ? p.skipped : [];
+        } catch {}
+        const grid = document.getElementById("dcCampaignGrid");
+        if (!grid) return;
+        grid.innerHTML = "";
+        CAMP_META.forEach(lv => {
+            const done = prog.completed.includes(lv.id);
+            const skipped = prog.skipped.includes(lv.id);
+            const unlocked = lv.id <= prog.unlocked;
+            const card = document.createElement("div");
+            card.className = "dc-lv-card";
+            card.innerHTML = `
+                <div class="dc-lv-row"><strong>${lv.name}</strong><span class="dc-badge">${done ? "Completado" : skipped ? "Saltado" : unlocked ? "Disponible" : "Bloqueado"}</span></div>
+                <div class="dc-card-desc">${lv.desc}</div>
+                <div class="dc-lv-row">
+                    <button class="primary" data-play="${lv.id}" ${unlocked ? "" : "disabled"}>Jugar</button>
+                    ${(!done && lv.id < 4) ? `<button data-skip="${lv.id}">Saltar Nivel</button>` : ""}
+                </div>
+            `;
+            card.querySelector("[data-play]").onclick = () => {
+                stopMenuDemo(); hideAllMenuModals();
+                document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+                startCampaignLevelUI(lv.id);
+            };
+            card.querySelector("[data-skip]")?.addEventListener("click", () => {
+                if (!prog.skipped.includes(lv.id)) prog.skipped.push(lv.id);
+                prog.unlocked = Math.max(prog.unlocked, lv.id + 1);
+                try { localStorage.setItem(CAMP_PROG_KEY, JSON.stringify(prog)); } catch {}
+                renderCampaignGrid();
+            });
+            grid.appendChild(card);
         });
+    }
 
-        const pauseDescEl = document.getElementById("lblPauseHoverDesc");
-        document.querySelectorAll(".vg-pause-nav-btn").forEach(btn => {
-            const updateDesc = () => { if (pauseDescEl && btn.dataset.desc) pauseDescEl.textContent = btn.dataset.desc; };
-            btn.addEventListener("mouseenter", updateDesc);
-            btn.addEventListener("focus", updateDesc);
+    function injectSandboxBridgeUI() {
+        const editorTab = document.getElementById("tabEditor");
+        if (!editorTab || document.getElementById("sbBridgeBox")) return;
+        const box = document.createElement("div");
+        box.id = "sbBridgeBox";
+        box.className = "sb-bridge-box";
+        box.innerHTML = `
+            <div class="group-title" style="margin:0;">Puente Tactico y Generadores</div>
+            <button id="btnSbPlayCurrent" class="primary">Jugar este mapa</button>
+            <div style="display:flex; gap:6px;">
+                <select id="selSbCampLv" style="flex:1;">
+                    <option value="1">Campana Nivel 1</option><option value="2">Campana Nivel 2</option>
+                    <option value="3">Campana Nivel 3</option><option value="4">Campana Nivel 4</option>
+                </select>
+                <button id="btnSbLoadCamp">Cargar</button>
+            </div>
+            <div style="display:flex; gap:6px;">
+                <input id="inpSbSurvSeed" type="number" value="2026" min="1" style="flex:1;" />
+                <button id="btnSbLoadSurv">Semilla</button>
+            </div>
+            <div style="display:flex; gap:6px;">
+                <button id="btnSbSaveSnap" style="flex:1;">Guardar Mapa</button>
+                <button id="btnSbImportSnap" style="flex:1;">Abrir Mapa</button>
+            </div>
+        `;
+        editorTab.prepend(box);
+
+        document.getElementById("btnSbPlayCurrent").onclick = () => {
+            stopSimulation();
+            sandboxBackupSnap = serializeCurrentWorld();
+            Module._start_campaign_from_current(1, 0);
+            setAppMode("campaign");
+            lblModeBadge.textContent = "Sandbox · Partida";
+            document.getElementById("btnBackToSandbox")?.classList.remove("hidden");
+            resetActionFeedback(); setTacticalAction("directed"); resizeCanvas(); resetCamera(); stopSimulation(); renderAll();
+        };
+        document.getElementById("btnSbLoadCamp").onclick = () => {
+            stopSimulation();
+            Module._sandbox_load_campaign(Number(document.getElementById("selSbCampLv").value));
+            telemetryHistory = []; refreshTeamSelectors(); resizeCanvas(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
+        };
+        document.getElementById("btnSbLoadSurv").onclick = () => {
+            stopSimulation();
+            Module._sandbox_load_survival((Number(document.getElementById("inpSbSurvSeed").value) >>> 0) || 2026);
+            telemetryHistory = []; refreshTeamSelectors(); resizeCanvas(); resetCamera(); recordTelemetryPoint(); renderTimelineTree(); renderAll();
+        };
+        document.getElementById("btnSbSaveSnap").onclick = downloadCurrentMap;
+        document.getElementById("btnSbImportSnap").onclick = () => {
+            const inp = document.createElement("input");
+            inp.type = "file"; inp.accept = ".json";
+            inp.onchange = async () => {
+                if (!inp.files[0]) return;
+                try {
+                    const data = JSON.parse(await inp.files[0].text());
+                    stopSimulation();
+                    loadSerializedWorld(data);
+                } catch {}
+            };
+            inp.click();
+        };
+    }
+
+    function wireUnifiedUI() {
+        document.getElementById("btnBackMenu")?.addEventListener("click", openSystemPauseMenu);
+        document.getElementById("btnPauseResume")?.addEventListener("click", () => {
+            document.getElementById("pauseMenuModal")?.classList.add("hidden");
+            renderAll();
         });
-
         document.getElementById("btnPauseManualSave")?.addEventListener("click", () => {
-            if (typeof window.saveCurrentSessionAutosave === "function" && window.saveCurrentSessionAutosave()) {
-                lastSaveClockStr = formatClockNow();
-                updateSystemPauseMetrics();
+            if (saveAutosaveNow()) updateSystemPauseMetrics();
+        });
+        document.getElementById("btnPauseSaveMap")?.addEventListener("click", downloadCurrentMap);
+        document.getElementById("btnPauseRestart")?.addEventListener("click", () => {
+            document.getElementById("pauseMenuModal")?.classList.add("hidden");
+            if (appGameMode === "survival") startSurvivalUI(currentSurvivalSeed);
+            else if (appGameMode === "campaign") startCampaignLevelUI(Module._get_campaign_level() || 1);
+        });
+        document.getElementById("btnPauseToMain")?.addEventListener("click", () => {
+            stopSimulation();
+            saveAutosaveNow();
+            hideAllMenuModals();
+            setAppMode("menu");
+            refreshContinueButton();
+            document.getElementById("mainMenuModal")?.classList.remove("hidden");
+            startMenuDemo();
+        });
+
+        document.getElementById("btnMenuContinue")?.addEventListener("click", (e) => {
+            const mode = e.currentTarget.dataset.resumeMode || readStore().lastMode;
+            if (mode) restoreFromMode(mode);
+        });
+        document.getElementById("btnMenuOpenCampaign")?.addEventListener("click", () => {
+            renderCampaignGrid(); hideAllMenuModals();
+            document.getElementById("campaignSelectModal")?.classList.remove("hidden");
+        });
+        document.getElementById("btnCloseCampaignModal")?.addEventListener("click", () => {
+            hideAllMenuModals(); document.getElementById("mainMenuModal")?.classList.remove("hidden");
+        });
+        document.getElementById("btnMenuOpenSurvival")?.addEventListener("click", () => {
+            hideAllMenuModals(); document.getElementById("survivalLobbyModal")?.classList.remove("hidden");
+        });
+        document.getElementById("btnCloseSurvivalModal")?.addEventListener("click", () => {
+            hideAllMenuModals(); document.getElementById("mainMenuModal")?.classList.remove("hidden");
+        });
+        document.getElementById("btnStartSurvival")?.addEventListener("click", () => {
+            stopMenuDemo(); hideAllMenuModals();
+            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+            startSurvivalUI();
+        });
+        document.getElementById("btnMenuOpenSandbox")?.addEventListener("click", () => {
+            stopMenuDemo(); hideAllMenuModals();
+            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+            enterSandboxModeUI();
+            injectSandboxBridgeUI();
+        });
+        document.getElementById("btnMenuOpenTutorial")?.addEventListener("click", () => {
+            stopMenuDemo(); hideAllMenuModals();
+            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+            stopSimulation(); setAppMode("campaign");
+            lblModeBadge.textContent = "Tutorial Interactivo";
+            const objEl = document.getElementById("lblObjectiveSummary");
+            if (objEl) objEl.textContent = "Tutorial Interactivo (Nivel 0): completa las 5 fases y captura la capital enemiga.";
+            if (Module._init_tutorial) Module._init_tutorial();
+            lastAffordableMask = 0; lastPermUpgMask = 0; resetActionFeedback(); setTacticalAction("directed"); resizeCanvas(); resetCamera(); renderAll();
+        });
+        document.getElementById("btnTutorialNext")?.addEventListener("click", () => {
+            if (Module._get_tutorial_phase && Module._set_tutorial_phase) {
+                const cur = Module._get_tutorial_phase();
+                if (cur > 0 && cur < 5) { Module._set_tutorial_phase(cur + 1); renderAll(); }
             }
         });
 
-        const pm = document.getElementById("pauseMenuModal");
-        const mm = document.getElementById("mainMenuModal");
-        if (pm) {
-            const obs = new MutationObserver(() => {
-                if (!pm.classList.contains("hidden")) {
-                    closeAllSecondaryPopups();
-                    lastSaveClockStr = formatClockNow();
-                    updateSystemPauseMetrics();
-                }
+        ["btnMenuOpenGuide", "btnPauseOpenGuide"].forEach(id => {
+            document.getElementById(id)?.addEventListener("click", () => {
+                document.getElementById("guideModal")?.classList.remove("hidden");
             });
-            obs.observe(pm, { attributes: true, attributeFilter: ["class"] });
-        }
-        if (mm && pm) {
-            const guardMain = new MutationObserver(() => {
-                if (!pm.classList.contains("hidden") && !mm.classList.contains("hidden")) {
-                    mm.classList.add("hidden");
-                }
-            });
-            guardMain.observe(mm, { attributes: true, attributeFilter: ["class"] });
-        }
+        });
+        document.getElementById("btnCloseGuide")?.addEventListener("click", () => {
+            document.getElementById("guideModal")?.classList.add("hidden");
+        });
+        document.getElementById("guideModal")?.addEventListener("click", (e) => {
+            if (e.target.id === "guideModal") document.getElementById("guideModal")?.classList.add("hidden");
+        });
 
-        // Fase de captura: intercepta Escape antes que cualquier escuchador legado para evitar pantallas duplicadas
+        document.getElementById("btnSaveMatchMap")?.addEventListener("click", downloadCurrentMap);
+        document.getElementById("btnBackToSandbox")?.addEventListener("click", () => {
+            stopSimulation();
+            document.getElementById("btnBackToSandbox")?.classList.add("hidden");
+            setAppMode("sandbox");
+            lblModeBadge.textContent = "Sandbox";
+            if (sandboxBackupSnap) loadSerializedWorld(sandboxBackupSnap);
+        });
+        document.getElementById("btnEndBackMenu")?.addEventListener("click", () => {
+            clearAutosaveForMode(appGameMode);
+            startMenuDemo();
+        });
+
+        const bindHoverDesc = (selector, targetId) => {
+            const el = document.getElementById(targetId);
+            document.querySelectorAll(selector).forEach(btn => {
+                const fn = () => { if (el && btn.dataset.desc) el.textContent = btn.dataset.desc; };
+                btn.addEventListener("mouseenter", fn); btn.addEventListener("focus", fn);
+            });
+        };
+        bindHoverDesc("#mainMenuModal .vg-nav-btn", "lblMenuHoverDesc");
+        bindHoverDesc(".vg-pause-nav-btn", "lblPauseHoverDesc");
+
         window.addEventListener("keydown", (evt) => {
             if (evt.key !== "Escape") return;
             const guide = document.getElementById("guideModal");
-            if (guide && !guide.classList.contains("hidden")) {
-                evt.preventDefault();
-                evt.stopImmediatePropagation();
-                closeGuideModal();
-                return;
+            if (guide && !guide.classList.contains("hidden")) { guide.classList.add("hidden"); return; }
+            const pm = document.getElementById("pauseMenuModal");
+            if (pm && !pm.classList.contains("hidden")) { pm.classList.add("hidden"); renderAll(); return; }
+            if (activeCityPopup) { closeCityPopup(); return; }
+            if (campCityPaused) {
+                campCityPaused = false;
+                document.getElementById("cityPauseBanner")?.classList.remove("visible");
+                startSimulation(); renderAll(); return;
             }
-            const pauseModal = document.getElementById("pauseMenuModal");
-            if (pauseModal && !pauseModal.classList.contains("hidden")) {
-                evt.preventDefault();
-                evt.stopImmediatePropagation();
-                pauseModal.classList.add("hidden");
-                if (typeof renderAll === "function") renderAll();
-                return;
+            if (campOriginCell || pendingCityProd) { campOriginCell = null; pendingCityProd = null; renderAll(); return; }
+            if (appGameMode !== "menu") openSystemPauseMenu();
+        });
+
+        setInterval(() => {
+            if (typeof Module === "undefined" || !Module._get_tick || appGameMode === "menu") return;
+            const tk = Module._get_tick();
+            if (tk > 0 && (appGameMode !== lastAutosavedMode || tk - lastAutosavedTick >= 25 || lastAutosavedTick < 0)) {
+                saveAutosaveNow();
             }
-            if (typeof activeCityPopup !== "undefined" && activeCityPopup) {
-                evt.preventDefault();
-                evt.stopImmediatePropagation();
-                if (typeof closeCityPopup === "function") closeCityPopup();
-                return;
-            }
-            if (typeof appGameMode !== "undefined" && appGameMode !== "menu") {
-                evt.preventDefault();
-                evt.stopImmediatePropagation();
-                document.getElementById("mainMenuModal")?.classList.add("hidden");
-                if (typeof window.openSystemPauseMenu === "function") window.openSystemPauseMenu();
-            }
-        }, true);
+        }, 2500);
+
+        window.addEventListener("beforeunload", () => { if (appGameMode !== "menu") saveAutosaveNow(); });
+
+        injectSandboxBridgeUI();
+        refreshContinueButton();
     }
 
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", bindEnhancedUI, { once: true });
-    } else {
-        bindEnhancedUI();
-    }
+    const prevInit = Module.onRuntimeInitialized;
+    Module.onRuntimeInitialized = () => {
+        if (typeof prevInit === "function") prevInit();
+        wireUnifiedUI();
+        startMenuDemo();
+    };
 })();
