@@ -3,636 +3,110 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Automata Celular Territorial</title>
-    <style>
-        :root {
-            --bg-main: #070c17;
-            --bg-panel: #11192b;
-            --bg-elevated: rgba(17, 25, 43, 0.94);
-            --bg-input: #1c273d;
-            --border-color: #2b3a55;
-            --border-strong: #41557a;
-            --text-main: #e2e8f0;
-            --text-muted: #94a3b8;
-            --accent: #3b82f6;
-            --accent-hover: #2563eb;
-            --gold: #facc15;
-            --danger: #dc2626;
-            --danger-bg: #7f1d1d;
-            --ok: #10b981;
-        }
-        * { box-sizing: border-box; }
-        body {
-            margin: 0;
-            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            background-color: var(--bg-main);
-            color: var(--text-main);
-            display: flex;
-            flex-direction: column;
-            height: 100vh;
-            overflow: hidden;
-        }
-
-        /* Visibilidad estricta por modo */
-        body:not([data-mode="sandbox"]) .only-sandbox { display: none !important; }
-        body:not([data-mode="campaign"]) .only-campaign { display: none !important; }
-        body:not([data-mode="survival"]) .only-survival { display: none !important; }
-        body:not([data-mode="campaign"]):not([data-mode="survival"]) .only-tactical { display: none !important; }
-
-        header {
-            padding: 0.5rem 1rem;
-            background-color: var(--bg-panel);
-            border-bottom: 1px solid var(--border-color);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 0.75rem;
-            min-height: 46px;
-        }
-        .header-brand {
-            display: flex;
-            align-items: center;
-            gap: 0.65rem;
-            min-width: 0;
-        }
-        header h1 {
-            margin: 0;
-            font-size: 0.92rem;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .mode-badge {
-            font-size: 0.72rem;
-            font-weight: 600;
-            letter-spacing: 0.03em;
-            padding: 0.18rem 0.52rem;
-            border-radius: 4px;
-            background: rgba(59, 130, 246, 0.16);
-            border: 1px solid rgba(59, 130, 246, 0.45);
-            color: #93c5fd;
-            white-space: nowrap;
-        }
-        .header-controls {
-            display: flex;
-            align-items: center;
-            gap: 0.4rem;
-            flex-wrap: wrap;
-        }
-        .telemetry-strip {
-            font-size: 0.78rem;
-            color: var(--text-muted);
-            display: flex;
-            align-items: center;
-            gap: 0.85rem;
-            white-space: nowrap;
-        }
-        .telemetry-strip strong { color: var(--text-main); }
-        .supply-pill {
-            color: #fde047;
-            background: rgba(250, 204, 21, 0.08);
-            border: 1px solid rgba(250, 204, 21, 0.3);
-            padding: 0.18rem 0.55rem;
-            border-radius: 4px;
-        }
-        .supply-pill.deficit {
-            color: #fca5a5;
-            background: rgba(220, 38, 38, 0.14);
-            border-color: rgba(220, 38, 38, 0.45);
-        }
-        .xp-pill {
-            color: #c4b5fd;
-            background: rgba(139, 92, 246, 0.14);
-            border: 1px solid rgba(139, 92, 246, 0.42);
-            padding: 0.18rem 0.55rem;
-            border-radius: 4px;
-        }
-        .queue-btn {
-            display: none;
-            color: #bae6fd;
-            background: rgba(14, 165, 233, 0.16);
-            border: 1px solid rgba(56, 189, 248, 0.5);
-            padding: 0.22rem 0.55rem;
-            font-size: 0.74rem;
-        }
-        .queue-btn.has-items { display: inline-flex; align-items: center; gap: 0.35rem; }
-        .wave-pill {
-            color: #fdba74;
-            background: rgba(249, 115, 22, 0.12);
-            border: 1px solid rgba(249, 115, 22, 0.4);
-            padding: 0.18rem 0.55rem;
-            border-radius: 4px;
-        }
-
-        main {
-            display: grid;
-            grid-template-columns: 1fr;
-            flex: 1;
-            min-height: 0;
-        }
-        body[data-mode="sandbox"] main {
-            grid-template-columns: 332px 1fr;
-        }
-
-        aside {
-            background-color: var(--bg-panel);
-            border-right: 1px solid var(--border-color);
-            display: flex;
-            flex-direction: column;
-            min-height: 0;
-        }
-        .tabs {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            border-bottom: 1px solid var(--border-color);
-        }
-        .tab-btn {
-            background: transparent;
-            border: none;
-            border-bottom: 2px solid transparent;
-            color: var(--text-muted);
-            padding: 0.58rem 0.2rem;
-            font-size: 0.76rem;
-            font-weight: 600;
-            cursor: pointer;
-            border-radius: 0;
-        }
-        .tab-btn.active {
-            color: var(--text-main);
-            border-bottom-color: var(--accent);
-            background-color: rgba(59, 130, 246, 0.08);
-        }
-        .tab-content {
-            display: none;
-            padding: 0.8rem;
-            overflow-y: auto;
-            flex: 1;
-            flex-direction: column;
-            gap: 0.8rem;
-        }
-        .tab-content.active { display: flex; }
-
-        .group {
-            border-bottom: 1px solid var(--border-color);
-            padding-bottom: 0.75rem;
-        }
-        .group:last-child { border-bottom: none; padding-bottom: 0; }
-        .group-title {
-            font-size: 0.7rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            color: var(--text-muted);
-            margin-bottom: 0.45rem;
-            font-weight: 600;
-        }
-        .row { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.4rem; }
-        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
-        .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.35rem; }
-        .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; }
-
-        label { display: block; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 0.18rem; }
-        input[type="text"], input[type="number"], select {
-            width: 100%;
-            background-color: var(--bg-input);
-            color: var(--text-main);
-            border: 1px solid var(--border-color);
-            border-radius: 4px;
-            padding: 0.34rem 0.46rem;
-            font-size: 0.78rem;
-        }
-        input[type="color"] {
-            width: 36px;
-            height: 28px;
-            border: 1px solid var(--border-color);
-            background: transparent;
-            cursor: pointer;
-            padding: 0;
-        }
-        input[type="range"] { width: 100%; }
-        button {
-            background-color: var(--bg-input);
-            color: var(--text-main);
-            border: 1px solid var(--border-strong);
-            border-radius: 4px;
-            padding: 0.34rem 0.55rem;
-            font-size: 0.77rem;
-            cursor: pointer;
-            transition: background-color 0.12s ease, border-color 0.12s ease;
-        }
-        button:hover:not(:disabled) { background-color: #273652; }
-        button:disabled { opacity: 0.48; cursor: not-allowed; }
-        button.primary { background-color: var(--accent); border-color: var(--accent-hover); color: #ffffff; }
-        button.primary:hover:not(:disabled) { background-color: var(--accent-hover); }
-        button.danger { background-color: var(--danger-bg); border-color: var(--danger); color: #fee2e2; }
-        button.danger:hover:not(:disabled) { background-color: #991b1b; }
-        button.active-tool, button.drawer-open {
-            outline: 2px solid var(--accent);
-            background-color: #1d4ed8;
-            border-color: #60a5fa;
-            color: #ffffff;
-        }
-
-        .viewport {
-            position: relative;
-            background-color: #050912;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            min-height: 0;
-        }
-        .canvas-stage {
-            position: relative;
-            flex: 1;
-            min-height: 0;
-            overflow: hidden;
-        }
-        #simCanvas {
-            width: 100%;
-            height: 100%;
-            display: block;
-            cursor: crosshair;
-        }
-
-        /* Paleta vertical flotante de acciones del Modo Sandbox */
-        .sandbox-palette {
-            position: absolute;
-            left: 12px;
-            top: 12px;
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-color);
-            border-radius: 6px;
-            padding: 6px;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-            z-index: 20;
-            width: 96px;
-        }
-        .sandbox-palette-title {
-            font-size: 0.64rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            color: var(--text-muted);
-            text-align: center;
-            padding-bottom: 3px;
-            border-bottom: 1px solid var(--border-color);
-            margin-bottom: 2px;
-        }
-        .sandbox-palette .tool-btn {
-            width: 100%;
-            text-align: left;
-            padding: 0.34rem 0.45rem;
-            font-size: 0.74rem;
-        }
-
-        /* Paleta horizontal inferior de acciones para Campana y Survival */
-        .tactical-palette-dock {
-            position: absolute;
-            left: 50%;
-            bottom: 12px;
-            transform: translateX(-50%);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 6px;
-            z-index: 25;
-            max-width: calc(100% - 230px);
-        }
-        .tactical-hint {
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-color);
-            border-radius: 5px;
-            padding: 0.28rem 0.7rem;
-            font-size: 0.74rem;
-            color: #bfdbfe;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-            text-align: center;
-        }
-        .tactical-context-bar {
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-strong);
-            border-radius: 6px;
-            padding: 0.42rem 0.7rem;
-            display: none;
-            align-items: center;
-            gap: 0.6rem;
-            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-        }
-        .tactical-context-bar.visible { display: flex; }
-        .tactical-context-group {
-            display: none;
-            align-items: center;
-            gap: 0.5rem;
-            font-size: 0.75rem;
-        }
-        .tactical-context-group.active { display: flex; }
-        .tactical-context-group label { margin: 0; white-space: nowrap; }
-        .tactical-context-group select { width: auto; min-width: 185px; }
-        .invasion-status-tag {
-            font-size: 0.73rem;
-            color: var(--gold);
-            white-space: nowrap;
-        }
-
-        .tactical-palette {
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-strong);
-            border-radius: 8px;
-            padding: 6px;
-            display: flex;
-            gap: 5px;
-            flex-wrap: nowrap;
-            overflow-x: auto;
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-        }
-        .pal-btn {
-            position: relative;
-            min-width: 78px;
-            padding: 0.42rem 0.5rem 0.36rem 0.5rem;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 2px;
-            background: #172238;
-            border: 1px solid var(--border-color);
-            border-radius: 5px;
-            text-align: left;
-            overflow: hidden;
-        }
-        .pal-btn:hover:not(:disabled) { background: #22314f; border-color: #60a5fa; }
-        .pal-btn.active-tool {
-            background: #1d4ed8;
-            border-color: #93c5fd;
-            outline: 1px solid #93c5fd;
-        }
-        .pal-btn.cooling {
-            border-color: #475569;
-            opacity: 0.72;
-        }
-        .pal-key {
-            position: absolute;
-            top: 3px;
-            right: 5px;
-            font-size: 0.64rem;
-            color: var(--text-muted);
-            font-family: monospace;
-        }
-        .pal-btn.active-tool .pal-key { color: #dbeafe; }
-        .pal-name {
-            font-size: 0.74rem;
-            font-weight: 600;
-            color: var(--text-main);
-            padding-right: 12px;
-            white-space: nowrap;
-        }
-        .pal-meta {
-            font-size: 0.67rem;
-            color: #fde047;
-            white-space: nowrap;
-        }
-        .pal-cd {
-            display: none;
-            font-size: 0.66rem;
-            font-weight: 600;
-            color: #fca5a5;
-            white-space: nowrap;
-        }
-        .pal-btn.cooling .pal-meta { display: none; }
-        .pal-btn.cooling .pal-cd { display: inline; }
-
-        /* Cajones flotantes desplegables en modos tacticos */
-        .tactical-drawer {
-            position: absolute;
-            right: 12px;
-            top: 12px;
-            width: 315px;
-            max-height: calc(100% - 175px);
-            background: var(--bg-elevated);
-            border: 1px solid var(--border-strong);
-            border-radius: 7px;
-            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
-            display: flex;
-            flex-direction: column;
-            z-index: 30;
-            overflow: hidden;
-        }
-        .tactical-drawer.hidden { display: none; }
-        .drawer-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 0.55rem 0.75rem;
-            background: rgba(15, 23, 42, 0.9);
-            border-bottom: 1px solid var(--border-color);
-            font-size: 0.78rem;
-            font-weight: 600;
-        }
-        .drawer-body {
-            padding: 0.75rem;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 0.65rem;
-        }
-
-        .minimap-wrapper {
-            position: absolute;
-            right: 12px;
-            bottom: 12px;
-            background: rgba(15, 23, 42, 0.92);
-            border: 1px solid var(--border-color);
-            border-radius: 5px;
-            padding: 4px;
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-            z-index: 20;
-        }
-        #minimapCanvas { display: block; cursor: pointer; }
-
-        .timeline-dock {
-            background-color: #0f172a;
-            border-top: 1px solid var(--border-color);
-            height: 90px;
-            display: flex;
-            flex-direction: column;
-        }
-        .timeline-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 0.2rem 0.75rem;
-            font-size: 0.73rem;
-            color: var(--text-muted);
-            background-color: var(--bg-panel);
-            border-bottom: 1px solid var(--border-color);
-        }
-        .timeline-scroll {
-            flex: 1;
-            overflow-x: auto;
-            overflow-y: auto;
-        }
-        #timelineCanvas { display: block; cursor: pointer; }
-
-        .inspector-bar {
-            background-color: var(--bg-panel);
-            border-top: 1px solid var(--border-color);
-            padding: 0.34rem 0.9rem;
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            display: flex;
-            justify-content: space-between;
-            gap: 1rem;
-        }
-
-        .checkbox-row {
-            display: flex;
-            align-items: center;
-            gap: 0.45rem;
-            font-size: 0.76rem;
-            color: var(--text-main);
-            margin-top: 0.25rem;
-        }
-        .checkbox-row input { width: auto; margin: 0; }
-        .blueprint-list {
-            display: flex;
-            flex-direction: column;
-            gap: 0.32rem;
-            max-height: 250px;
-            overflow-y: auto;
-        }
-        .blueprint-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background-color: var(--bg-input);
-            border: 1px solid var(--border-color);
-            border-radius: 4px;
-            padding: 0.34rem 0.48rem;
-            font-size: 0.76rem;
-            cursor: pointer;
-        }
-        .blueprint-item.selected { border-color: var(--accent); background-color: rgba(59, 130, 246, 0.2); }
-        .team-stats-table { width: 100%; border-collapse: collapse; font-size: 0.74rem; }
-        .team-stats-table th, .team-stats-table td {
-            text-align: left;
-            padding: 0.28rem 0.22rem;
-            border-bottom: 1px solid var(--border-color);
-        }
-        .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
-        #telemetryCanvas {
-            width: 100%;
-            height: 130px;
-            background: #0b1120;
-            border: 1px solid var(--border-color);
-            border-radius: 4px;
-        }
-
-        .city-banner {
-            position: absolute;
-            top: 12px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(15, 23, 42, 0.96);
-            border: 1px solid var(--gold);
-            color: #fef08a;
-            padding: 0.5rem 0.9rem;
-            border-radius: 6px;
-            font-size: 0.8rem;
-            display: none;
-            gap: 0.75rem;
-            align-items: center;
-            z-index: 35;
-        }
-        .city-banner.visible { display: flex; }
-
-        /* Modales de Menu Principal y Fin de Partida */
-        .overlay-modal {
-            position: fixed;
-            inset: 0;
-            background: rgba(5, 9, 18, 0.9);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 1000;
-            padding: 1rem;
-        }
-        .overlay-modal.hidden { display: none; }
-        .modal-card {
-            background: var(--bg-panel);
-            border: 1px solid var(--border-strong);
-            border-radius: 8px;
-            padding: 1.5rem;
-            width: 520px;
-            max-width: 95vw;
-            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
-        }
-        .modal-card.menu-wide { width: 780px; }
-        .modal-card h2 { margin: 0 0 0.5rem 0; font-size: 1.2rem; font-weight: 600; }
-        .modal-card p { font-size: 0.83rem; color: var(--text-muted); line-height: 1.5; margin: 0 0 0.85rem 0; }
-        .menu-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 0.85rem;
-            margin-top: 1rem;
-        }
-        .menu-card {
-            background: #172238;
-            border: 1px solid var(--border-color);
-            border-radius: 6px;
-            padding: 0.95rem;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            gap: 0.7rem;
-        }
-        .menu-card h3 { margin: 0 0 0.35rem 0; font-size: 0.94rem; color: var(--text-main); }
-        .menu-card p { font-size: 0.77rem; margin: 0; color: var(--text-muted); line-height: 1.45; }
-        .menu-card-controls { display: flex; flex-direction: column; gap: 0.4rem; }
-
-        @media (max-width: 820px) {
-            .menu-grid { grid-template-columns: 1fr; }
-        }
-    </style>
+    <title>Dominio Celular — Estrategia Territorial</title>
+    <link rel="stylesheet" href="ui_redesign.css?v=5">
 </head>
 <body data-mode="menu">
     <!-- Menu Principal -->
-    <div id="mainMenuModal" class="overlay-modal">
-        <div class="modal-card menu-wide">
-            <h2>Automata Celular Territorial</h2>
-            <p>Seleccione el modo de operacion. Cada entorno dispone de una interfaz y paleta de acciones adaptadas a su proposito.</p>
-            <div class="menu-grid">
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Campana</h3>
-                        <p>Comande su nacion a traves de escenarios progresivos. Gestione suministros, cadenas urbanas, ofensivas direccionales y mejoras doctrinales para capturar las ciudades rivales.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <button id="btnStartCampaign" class="primary" style="width:100%; padding:0.6rem; font-weight:600;">Iniciar Campana (Nivel 1)</button>
-                    </div>
-                </div>
+    <div id="mainMenuModal" class="dc-overlay">
+        <div class="dc-panel">
+            <h1 class="dc-title">DOMINIO CELULAR</h1>
+            <p class="dc-sub">Estrategia territorial determinista sobre automata celular en punto fijo (32 bytes/celda).</p>
+            <div class="dc-grid">
+                <button class="dc-card" id="btnMenuOpenCampaign">
+                    <span class="dc-card-title">
+                        <svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                        Campana
+                    </span>
+                    <span class="dc-card-desc">Cuatro escenarios tacticos progresivos con ventaja estructural (+10%), progresion permanente y opcion de saltar niveles.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenSurvival">
+                    <span class="dc-card-title">
+                        <svg viewBox="0 0 24 24"><polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.8 5.8 21 7 14 2 9.3 9 8.5 12 2"/></svg>
+                        Survival
+                    </span>
+                    <span class="dc-card-desc">Islas generadas deterministamente por semilla con oleadas costeras crecientes y economia territorial.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenSandbox">
+                    <span class="dc-card-title">
+                        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                        Editor Sandbox
+                    </span>
+                    <span class="dc-card-desc">Laboratorio de simulacion: compuertas logicas, arbol de historial ramificado, parametros de faccion y prueba directa.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenTutorial" style="grid-column: 1 / -1; border-color: #10b981; background: rgba(16, 185, 129, 0.14);">
+                    <span class="dc-card-title" style="color:#bbf7d0;">Tutorial Interactivo (Nivel 0)</span>
+                    <span class="dc-card-desc">Entrenamiento guiado en 5 fases: posturas, caminos, contrajuego contra Tanques y Artilleria, Hangar urbano y Colapso Sistemico.</span>
+                </button>
+                <button class="dc-card" id="btnMenuOpenGuide">
+                    <span class="dc-card-title">
+                        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                        Guia de Referencia
+                    </span>
+                    <span class="dc-card-desc">Manual operativo de posturas territoriales, contrajuego entre unidades urbanas, economia asimetrica y terrenos.</span>
+                </button>
+            </div>
+        </div>
+    </div>
 
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Survival</h3>
-                        <p>Defienda una isla generada de forma determinista por semilla contra oleadas costeras crecientes, gestionando una economia cerrada y perimetros defensivos.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <div class="row" style="margin:0;">
-                            <input type="number" id="inpSurvivalSeed" value="2026" min="1" max="999999" placeholder="Semilla numerica">
-                            <button id="btnRandomSeed" title="Generar semilla aleatoria">Azar</button>
-                        </div>
-                        <button id="btnStartSurvival" class="primary" style="width:100%; padding:0.6rem; font-weight:600;">Iniciar Survival</button>
-                    </div>
-                </div>
+    <div id="campaignSelectModal" class="dc-overlay hidden">
+        <div class="dc-panel">
+            <div class="dc-head">
+                <h2>Modo Campana</h2>
+                <button id="btnCloseCampaignModal">Volver</button>
+            </div>
+            <p class="dc-sub" style="margin-bottom:14px;">Seleccione un nivel disponible o avance directamente a un escenario superior.</p>
+            <div id="dcCampaignGrid" class="dc-grid"></div>
+        </div>
+    </div>
 
-                <div class="menu-card">
-                    <div>
-                        <h3>Modo Sandbox</h3>
-                        <p>Entorno de laboratorio completo con editor territorial, arbol N-ario de historial, configuracion de doctrinas en punto fijo y catalogo de compuertas logicas.</p>
-                    </div>
-                    <div class="menu-card-controls">
-                        <button id="btnStartSandbox" style="width:100%; padding:0.6rem; font-weight:600;">Abrir Editor Sandbox</button>
-                    </div>
-                </div>
+    <div id="survivalLobbyModal" class="dc-overlay hidden">
+        <div class="dc-panel" style="max-width:520px;">
+            <div class="dc-head">
+                <h2>Modo Survival por Semilla</h2>
+                <button id="btnCloseSurvivalModal">Volver</button>
+            </div>
+            <p class="dc-sub" style="margin-bottom:14px;">La semilla define de forma determinista el relieve insular, la distribucion de biomas y el patron de oleadas.</p>
+            <div class="row" style="margin-bottom:14px;">
+                <input id="inpSurvivalSeed" type="number" value="2026" min="1" max="2147483647" style="flex:1;" />
+                <button id="btnRandomSeed">Aleatoria</button>
+            </div>
+            <button id="btnStartSurvival" class="primary" style="width:100%; padding:0.62rem;">Iniciar Survival</button>
+        </div>
+    </div>
+
+    <div id="guideModal" class="dc-overlay hidden">
+        <div class="dc-panel">
+            <div class="dc-head">
+                <h2>Guia de Referencia</h2>
+                <button id="btnCloseGuideModal">Cerrar</button>
+            </div>
+            <div class="dc-tabs">
+                <button class="dc-tab active" data-gtab="gtPosture">Posturas y Control</button>
+                <button class="dc-tab" data-gtab="gtUnits">Unidades y Contrajuego</button>
+                <button class="dc-tab" data-gtab="gtEcon">Asimetria y Suministros</button>
+                <button class="dc-tab" data-gtab="gtTerrain">Terrenos</button>
+            </div>
+            <div id="gtPosture" class="dc-tab-body active">
+                <p><strong>Pausa Tactica (Espacio):</strong> Cada escenario inicia en pausa para planificar. Un toque breve pausa o reanuda; mantener Espacio y arrastrar desplaza la camara.</p>
+                <p><strong>Consolidar (Q):</strong> Detiene la expansion automatica, duplica la velocidad de atrincheramiento y suma +25% de recuperacion para acumular excedente.</p>
+                <p><strong>Expandir (W):</strong> Habilita el crecimiento organico controlado sobre terreno neutral.</p>
+                <p><strong>Envio (1) e Invasion (2):</strong> Se encolan automaticamente si faltan requisitos, o se ejecutan al instante pagando doble suministro si estan en recarga.</p>
+            </div>
+            <div id="gtUnits" class="dc-tab-body">
+                <p><strong>Tanque de Ruptura:</strong> Se investiga en el panel de Doctrina (180 sum. y 10 Exp). Atraviesa territorio rival dejando un rastro continuo aliado.</p>
+                <p><strong>Artilleria de Asedio:</strong> Emplazada a distancia (alcance 10, 36 salvas), bombardea un rombo de radio 4, frena la regeneracion rival y destruye cualquier Tanque enemigo en su zona de fuego.</p>
+                <p><strong>Avion de Infiltracion:</strong> Vuela hasta 50 celdas para abrir una bolsa 3x3 y destruir cualquier Artilleria enemiga en radio 3 alrededor del impacto.</p>
+            </div>
+            <div id="gtEcon" class="dc-tab-body">
+                <p><strong>Curva asimetrica:</strong> Las naciones compactas golpean con mayor potencia ofensiva por celda y acumulan Experiencia permanente al capturar territorio o ciudades.</p>
+                <p><strong>Escala territorial:</strong> Controlar mayor area aumenta la capacidad de tropas por celda, fortalece los envios dirigidos, acelera los enfriamientos (45 y 110 celdas) y financia operaciones de excedente.</p>
+            </div>
+            <div id="gtTerrain" class="dc-tab-body">
+                <p><strong>Tierra Fertil (R):</strong> Duplica la recuperacion y aporta alta renta de suministros.</p>
+                <p><strong>Bastion (F):</strong> Multiplica la defensa regional, proyecta un aura de +35% a vecinos y frena el avance hostil.</p>
+                <p><strong>Pantano (S) y Selva (J):</strong> Encarecen la expansion y ralentizan unidades pesadas.</p>
+                <p><strong>Camino (T):</strong> Trazable en linea recta (tecla 4) sobre terreno no habitable (N) por 10 suministros por celda.</p>
             </div>
         </div>
     </div>
@@ -641,15 +115,15 @@
     <div id="endGameModal" class="overlay-modal hidden">
         <div class="modal-card">
             <h2 id="lblEndTitle">Resultado</h2>
-            <p id="lblEndDesc"></p>
+            <p id="lblEndDesc" class="dc-sub" style="margin-top:6px;"></p>
 
             <div id="upgradeChoices" class="grid-2" style="margin:0.85rem 0; display:none;">
-                <button class="upg-btn" data-stat="0">Defensa Doctrinal (+15%)</button>
-                <button class="upg-btn" data-stat="1">Eficiencia Ofensiva (-tau)</button>
-                <button class="upg-btn" data-stat="2">Equilibrio Urbano (+1.0 P_eq)</button>
-                <button class="upg-btn" data-stat="3">Capacidad Logistica (+4 W_max)</button>
+                <button class="upg-btn" data-stat="0">Defensa Doctrinal (+23%)</button>
+                <button class="upg-btn" data-stat="1">Eficiencia Ofensiva (-tau fuerte)</button>
+                <button class="upg-btn" data-stat="2">Equilibrio Urbano (+1.5 P_eq)</button>
+                <button class="upg-btn" data-stat="3">Capacidad Logistica (+6 W_max)</button>
                 <button class="upg-btn" data-stat="4">Expansion Rapida (-Friccion)</button>
-                <button class="upg-btn" data-stat="5">Industria Urbana (+20% Vel.)</button>
+                <button class="upg-btn" data-stat="5">Industria Urbana (+29% Vel.)</button>
             </div>
 
             <div id="survivalEndControls" style="display:none; margin-bottom:0.85rem;">
@@ -667,50 +141,78 @@
         </div>
     </div>
 
-    <!-- Barra Superior -->
+    <!-- Barra Superior Reorganizada -->
     <header>
-        <div class="header-brand">
-            <h1>Automata Celular Territorial</h1>
+        <div class="header-left">
+            <button id="btnBackMenu" title="Volver al menu principal">
+                <svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                Menu
+            </button>
+            <h1>Dominio Celular</h1>
             <span id="lblModeBadge" class="mode-badge">Menu</span>
+            <button id="btnBackToSandbox" class="only-tactical hidden" style="border-color:var(--accent); color:#bae6fd;">Volver al Editor</button>
         </div>
 
-        <div class="header-controls">
-            <button id="btnBackMenu">Menu</button>
-
-            <!-- Controles tacticos (Campana y Survival) -->
-            <button id="btnTacticalPause" class="only-tactical">Pausar</button>
-            <button id="btnFastForward" class="only-tactical primary" title="Atajo: mantener tecla Shift">Mantener: 18 FPS</button>
-            <button id="btnToggleUpgrades" class="only-tactical">Mejoras</button>
-            <button id="btnToggleStats" class="only-tactical">Estado</button>
-            <button id="btnClearQueue" class="only-tactical queue-btn" title="Clic derecho o Esc para limpiar la cola">Cola: <strong id="lblQueueCount">0</strong>/3 (Limpiar)</button>
-
-            <!-- Controles de laboratorio (Sandbox) -->
-            <button id="btnPlay" class="only-sandbox primary">Iniciar</button>
-            <button id="btnStep" class="only-sandbox">Paso (+1)</button>
-            <button id="btnUndo" class="only-sandbox" title="Atajo: Ctrl+Z">Deshacer</button>
-            <button id="btnRedo" class="only-sandbox" title="Atajo: Ctrl+Y">Rehacer</button>
-
-            <button id="btnResetView">Ajustar Vista</button>
-        </div>
-
-        <div class="telemetry-strip">
+        <div class="header-center">
             <!-- Telemetria Tactica -->
-            <span id="supplyPill" class="only-tactical supply-pill">
-                Suministros: <strong id="lblTreasury">0</strong> (<span id="lblIncome">+0.0</span>/t)
-            </span>
-            <span class="only-tactical xp-pill" title="Experiencia permanente: potencia ofensiva conservada incluso al perder territorio">
-                Exp: <strong id="lblXP">0.0</strong> (<span id="lblXpBonus">+0%</span> atq)
-            </span>
-            <span class="only-survival wave-pill">Oleada: <strong id="lblWave">0</strong></span>
-            <span class="only-tactical">Ciudades: <strong id="lblTacticalCities">0/0</strong></span>
+            <div class="telemetry-strip only-tactical">
+                <span id="supplyPill" class="hud-pill supply-pill" title="Suministros disponibles e ingreso por tick">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.5c0-1 1-1.5 2.5-1.5s2.5.5 2.5 1.5-1 1.5-2.5 1.5-2.5.5-2.5 1.5 1 1.5 2.5 1.5 2.5-.5 2.5-1.5"/></svg>
+                    <strong id="lblTreasury">0</strong> <span id="lblIncome" style="opacity:0.85;">+0.0</span>
+                </span>
+                <span class="hud-pill xp-pill" title="Experiencia permanente: potencia ofensiva conservada">
+                    Exp <strong id="lblXP">0.0</strong> (<span id="lblXpBonus">+0%</span>)
+                </span>
+                <span class="hud-pill" title="Ciudades productivas / ciudades totales">
+                    Ciudades <strong id="lblTacticalCities">0/0</strong>
+                </span>
+                <span class="hud-pill only-survival wave-pill">Oleada <strong id="lblWave">0</strong></span>
+                <div class="balance-bar-wrap" title="Distribucion territorial entre facciones activas">
+                    <div class="balance-bar-label"><span>Dominio</span><span id="lblPlayerShare">0%</span></div>
+                    <div id="territoryBalanceBar" class="balance-bar"></div>
+                </div>
+            </div>
 
-            <!-- Telemetria Compartida y de Sandbox -->
-            <span>Tick: <strong id="lblTick">0</strong></span>
-            <span class="only-sandbox">Naciones: <strong id="lblNations">0</strong></span>
-            <span class="only-sandbox">Ciudades: <strong id="lblCities">0</strong></span>
-            <span class="only-sandbox">Activas: <strong id="lblActive">0</strong></span>
-            <span class="only-sandbox">Mapa: <strong id="lblDim">0x0</strong></span>
-            <span>Zoom: <strong id="lblZoom">100%</strong></span>
+            <!-- Controles de Simulacion Sandbox -->
+            <div class="header-controls only-sandbox" style="display:flex; gap:0.35rem; align-items:center;">
+                <button id="btnPlay" class="primary">Iniciar</button>
+                <button id="btnStep">Paso (+1)</button>
+                <div class="header-divider"></div>
+                <button id="btnUndo" title="Atajo: Ctrl+Z">Deshacer</button>
+                <button id="btnRedo" title="Atajo: Ctrl+Y">Rehacer</button>
+                <div class="header-divider"></div>
+                <div class="telemetry-strip">
+                    <span>Naciones <strong id="lblNations">0</strong></span>
+                    <span>Ciudades <strong id="lblCities">0</strong></span>
+                    <span>Activas <strong id="lblActive">0</strong></span>
+                    <span>Mapa <strong id="lblDim">0x0</strong></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="header-right">
+            <!-- Controles tacticos de tiempo y paneles -->
+            <div class="speed-group only-tactical">
+                <button id="btnTacticalPause" title="Atajo: Espacio">Pausar</button>
+                <button id="btnFastForward" class="primary" title="Mantener pulsado o tecla Shift para 3x (18 FPS)">3x (Shift)</button>
+            </div>
+            <button id="btnClearQueue" class="only-tactical queue-btn" title="Clic derecho o Esc para limpiar la cola">
+                Cola <strong id="lblQueueCount">0</strong>/3
+            </button>
+            <button id="btnToggleUpgrades" class="only-tactical" title="Doctrina, Investigacion y Mejoras">
+                Doctrina <span id="badgeUpgradesReady" class="btn-badge">0</span>
+            </button>
+            <button id="btnToggleStats" class="only-tactical" title="Balance estrategico y grafo territorial">Estado</button>
+            <button id="btnToggleAutoCity" class="only-tactical auto-city-btn" title="Funda ciudades automaticamente cuando la cola este vacia y haya >150 sum.">Auto-Ciudad: OFF</button>
+            <button id="btnToggleLegend" class="only-tactical" title="Leyenda visual de terrenos y estados">Leyenda</button>
+            <button id="btnSaveMatchMap" class="only-tactical" title="Exportar partida en formato JSON">Guardar</button>
+
+            <div class="header-divider"></div>
+            <span class="telemetry-strip" style="gap:0.45rem;">
+                <span>T<strong id="lblTick">0</strong></span>
+                <span id="lblZoom">100%</span>
+            </span>
+            <button id="btnResetView" title="Centrar camara">Centrar</button>
         </div>
     </header>
 
@@ -726,10 +228,10 @@
 
             <div id="tabEditor" class="tab-content active">
                 <div class="group">
-                    <div class="group-title">Velocidad y Lotes (Batch)</div>
-                    <label>Fotogramas/seg: <span id="lblFps">20</span></label>
+                    <div class="group-title">Velocidad y Lotes</div>
+                    <label>Fotogramas/seg: <strong id="lblFps">20</strong></label>
                     <input type="range" id="rngFps" min="1" max="60" value="20">
-                    <label>Ticks por fotograma: <span id="lblBatch">1</span></label>
+                    <label style="margin-top:0.35rem;">Ticks por fotograma: <strong id="lblBatch">1</strong></label>
                     <input type="range" id="rngBatch" min="1" max="100" value="1">
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkTickUndo" checked>
@@ -738,7 +240,7 @@
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Material y Propiedades del Pincel</div>
+                    <div class="group-title">Material y Pincel</div>
                     <div class="checkbox-row" id="shapeFillRow" style="display:none; margin-bottom:0.45rem;">
                         <input type="checkbox" id="chkShapeFilled" checked>
                         <label for="chkShapeFilled" style="margin:0;">Forma rellena</label>
@@ -792,7 +294,7 @@
                                 </select>
                             </div>
                             <div>
-                                <label>Proporcion (alfa)</label>
+                                <label>Proporcion</label>
                                 <select id="selDispatchFrac">
                                     <option value="0.25">25%</option>
                                     <option value="0.50" selected>50%</option>
@@ -805,48 +307,38 @@
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Nuevo Mapa Vacio (Todo en N)</div>
-                    <div class="grid-2" style="margin-bottom: 0.4rem;">
-                        <div>
-                            <label>Ancho (X)</label>
-                            <input type="number" id="inpNewW" min="5" max="500" value="200">
-                        </div>
-                        <div>
-                            <label>Alto (Y)</label>
-                            <input type="number" id="inpNewH" min="5" max="500" value="200">
-                        </div>
-                    </div>
-                    <button id="btnCreateBlank" style="width:100%;">Generar Plantilla Vacia (N)</button>
-                </div>
-
-                <div class="group">
-                    <div class="group-title">Escenarios y Archivos (.caworld.json)</div>
-                    <select id="selScenario" style="margin-bottom: 0.4rem;"></select>
+                    <div class="group-title">Escenarios y Archivos</div>
+                    <select id="selScenario" style="margin-bottom: 0.42rem;"></select>
                     <div class="grid-2" style="margin-bottom: 0.45rem;">
-                        <button id="btnLoadScenario">Cargar</button>
-                        <button id="btnDeleteScenario" class="danger">Eliminar Guardado</button>
+                        <button id="btnLoadScenario" class="primary">Cargar</button>
+                        <button id="btnDeleteScenario" class="danger">Eliminar</button>
                     </div>
                     <div class="row">
                         <input type="text" id="inpSaveName" placeholder="Nombre del escenario...">
                         <button id="btnSaveLocal">Guardar</button>
                     </div>
                     <div class="grid-2">
-                        <button id="btnExportFile">Exportar Archivo</button>
-                        <button id="btnImportFile">Importar Archivo</button>
+                        <button id="btnExportFile">Exportar JSON</button>
+                        <button id="btnImportFile">Importar JSON</button>
                         <input type="file" id="fileImportInput" accept=".json,.caworld" style="display:none;">
                     </div>
                 </div>
 
-                <div class="group">
-                    <div class="group-title">Reglas Globales del Mundo</div>
+                <details class="param-accordion">
+                    <summary>Nuevo Mapa Vacio y Reglas Globales</summary>
+                    <div class="grid-2" style="margin-bottom: 0.4rem;">
+                        <div><label>Ancho (X)</label><input type="number" id="inpNewW" min="5" max="500" value="200"></div>
+                        <div><label>Alto (Y)</label><input type="number" id="inpNewH" min="5" max="500" value="200"></div>
+                    </div>
+                    <button id="btnCreateBlank" style="width:100%; margin-bottom:0.65rem;">Generar Plantilla Vacia (N)</button>
                     <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div><label>Radio bloqueo guerra</label><input type="number" id="ruleWarBlock" min="1" max="15" value="6"></div>
-                        <div><label>Radio AA (celdas)</label><input type="number" id="ruleAARad" min="1" max="15" value="5"></div>
-                        <div><label>Autonomia Avion</label><input type="number" id="rulePlaneRange" min="5" max="120" value="30"></div>
-                        <div><label>Max Atrincheramiento</label><input type="number" id="ruleEntrench" min="0" max="200" value="60"></div>
+                        <div><label>Bloqueo guerra</label><input type="number" id="ruleWarBlock" min="1" max="15" value="6"></div>
+                        <div><label>Radio AA</label><input type="number" id="ruleAARad" min="1" max="15" value="5"></div>
+                        <div><label>Autonomia Avion</label><input type="number" id="rulePlaneRange" min="5" max="120" value="50"></div>
+                        <div><label>Max Atrinch.</label><input type="number" id="ruleEntrench" min="0" max="200" value="60"></div>
                     </div>
                     <button id="btnApplyWorldRules" style="width:100%;">Aplicar Reglas Globales</button>
-                </div>
+                </details>
             </div>
 
             <div id="tabTeams" class="tab-content">
@@ -863,170 +355,120 @@
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Doctrina de Expansion y Punto Fijo</div>
-                    <label>Orden de prioridad ortogonal</label>
-                    <div class="grid-4" style="margin-bottom:0.45rem;">
-                        <select id="cfgDir0"></select>
-                        <select id="cfgDir1"></select>
-                        <select id="cfgDir2"></select>
-                        <select id="cfgDir3"></select>
-                    </div>
-
+                    <div class="group-title">Doctrina Principal</div>
                     <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div>
-                            <label>Umbral conquista (tau)</label>
-                            <input type="number" id="cfgTau" step="0.025" min="0" value="0.125">
-                        </div>
-                        <div>
-                            <label>Periodo emision T (-1=1x)</label>
-                            <input type="number" id="cfgPeriod" step="1" min="-1" value="8">
-                        </div>
+                        <div><label>Umbral conquista (tau)</label><input type="number" id="cfgTau" step="0.025" min="0" value="0.125"></div>
+                        <div><label>Defensa doctrinal</label><input type="number" id="cfgDefMult" step="0.1" min="0.25" value="1.0"></div>
                     </div>
-
                     <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div>
-                            <label>Limite de area (0=Sin limite)</label>
-                            <input type="number" id="cfgMaxArea" step="1" min="0" value="0">
-                        </div>
-                        <div>
-                            <label>Friccion por area (beta)</label>
-                            <input type="number" id="cfgFriction" step="0.002" min="0" value="0.004">
-                        </div>
+                        <div><label>Equilibrio P_eq</label><input type="number" id="cfgEqPop" step="0.5" min="1" max="100" value="5.0"></div>
+                        <div><label>Capacidad max/celda</label><input type="number" id="cfgMaxTroops" step="1" min="1" value="12"></div>
                     </div>
-
                     <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div>
-                            <label>Equilibrio P_eq (intermedio)</label>
-                            <input type="number" id="cfgEqPop" step="0.5" min="1" max="100" value="5.0">
-                        </div>
-                        <div>
-                            <label>Capacidad max/celda</label>
-                            <input type="number" id="cfgMaxTroops" step="1" min="1" value="12">
-                        </div>
+                        <div><label>Regeneracion</label><input type="number" id="cfgRegen" step="0.05" min="0" value="0.50"></div>
+                        <div><label>Friccion por area</label><input type="number" id="cfgFriction" step="0.002" min="0" value="0.004"></div>
                     </div>
-
-                    <div style="margin-bottom:0.4rem;">
-                        <label>Tasa de ajuste hacia equilibrio (regen)</label>
-                        <input type="number" id="cfgRegen" step="0.05" min="0" value="0.50">
-                    </div>
-
                     <div class="checkbox-row">
                         <input type="checkbox" id="cfgOrganic" checked>
-                        <label for="cfgOrganic" style="margin:0;">Expansion organica y agregacion de Schelling (radio 2)</label>
+                        <label for="cfgOrganic" style="margin:0;">Expansion organica y agregacion</label>
                     </div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="cfgAutoCity" checked>
-                        <label for="cfgAutoCity" style="margin:0;">Fundacion automatica de Ciudades (&lt;10% area nacion)</label>
+                        <label for="cfgAutoCity" style="margin:0;">Fundacion automatica de Ciudades</label>
                     </div>
-                    <div class="checkbox-row" style="margin-bottom:0.55rem;">
+                    <div class="checkbox-row" style="margin-bottom:0.5rem;">
                         <input type="checkbox" id="cfgMultiDir">
-                        <label for="cfgMultiDir" style="margin:0;">Difusion multidireccional en T (compuertas XOR)</label>
+                        <label for="cfgMultiDir" style="margin:0;">Difusion multidireccional en T (XOR)</label>
                     </div>
 
-                    <div class="group-title" style="margin-top:0.65rem;">Logistica de Transito y Batallas</div>
-                    <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div>
-                            <label>Tope peloton W_max (0=Logico)</label>
-                            <input type="number" id="cfgTransitMaxW" step="1" min="0" value="16">
+                    <details class="param-accordion">
+                        <summary>Parametros Avanzados de Transito y Batalla</summary>
+                        <label>Orden de prioridad ortogonal</label>
+                        <div class="grid-4" style="margin-bottom:0.45rem;">
+                            <select id="cfgDir0"></select>
+                            <select id="cfgDir1"></select>
+                            <select id="cfgDir2"></select>
+                            <select id="cfgDir3"></select>
                         </div>
-                        <div>
-                            <label>Saturacion logistica K</label>
-                            <input type="number" id="cfgTransitK" step="2" min="1" value="32">
+                        <div class="grid-2" style="margin-bottom:0.4rem;">
+                            <div><label>Periodo emision T</label><input type="number" id="cfgPeriod" step="1" min="-1" value="8"></div>
+                            <div><label>Limite de area</label><input type="number" id="cfgMaxArea" step="1" min="0" value="0"></div>
                         </div>
-                    </div>
-                    <div class="grid-2" style="margin-bottom:0.4rem;">
-                        <div>
-                            <label>Radio consumo tropas (0-5)</label>
-                            <input type="number" id="cfgSupplyRad" step="1" min="0" max="5" value="2">
+                        <div class="grid-2" style="margin-bottom:0.4rem;">
+                            <div><label>Tope peloton W_max</label><input type="number" id="cfgTransitMaxW" step="1" min="0" value="16"></div>
+                            <div><label>Saturacion K</label><input type="number" id="cfgTransitK" step="2" min="1" value="32"></div>
                         </div>
-                        <div>
-                            <label>Umbral sobrecarga/bonus</label>
-                            <input type="number" id="cfgSurgeThresh" step="0.5" min="0" value="8.0">
+                        <div class="grid-2" style="margin-bottom:0.4rem;">
+                            <div><label>Radio consumo (0-5)</label><input type="number" id="cfgSupplyRad" step="1" min="0" max="5" value="2"></div>
+                            <div><label>Umbral sobrecarga</label><input type="number" id="cfgSurgeThresh" step="0.5" min="0" value="8.0"></div>
                         </div>
-                    </div>
-                    <div class="grid-2" style="margin-bottom:0.45rem;">
-                        <div>
-                            <label>Duracion batalla (ticks)</label>
-                            <input type="number" id="cfgBattleDur" step="1" min="0" max="30" value="3">
+                        <div class="grid-2">
+                            <div><label>Duracion batalla</label><input type="number" id="cfgBattleDur" step="1" min="0" max="30" value="3"></div>
+                            <div><label>Letalidad/tick</label><input type="number" id="cfgBattleLeth" step="0.05" min="0" max="1" value="0.25"></div>
                         </div>
-                        <div>
-                            <label>Letalidad batalla/tick</label>
-                            <input type="number" id="cfgBattleLeth" step="0.05" min="0" max="1" value="0.25">
-                        </div>
-                    </div>
-                    <div style="margin-bottom:0.45rem;">
-                        <label>Multiplicador Defensa Doctrinal</label>
-                        <input type="number" id="cfgDefMult" step="0.1" min="0.25" value="1.0">
-                    </div>
-                    <button id="btnApplyTeamConfig" class="primary" style="width:100%;">Aplicar Configuracion al Equipo</button>
+                    </details>
+
+                    <button id="btnApplyTeamConfig" class="primary" style="width:100%; margin-top:0.65rem;">Aplicar Configuracion al Equipo</button>
                 </div>
             </div>
 
             <div id="tabBlueprints" class="tab-content">
                 <div class="group">
-                    <div class="group-title">Estampar y Rotar (Previsualizacion en Cursor)</div>
+                    <div class="group-title">Estampar y Rotar</div>
                     <div class="grid-2" style="margin-bottom: 0.45rem;">
                         <button class="tool-btn" data-tool="stamp">Activar Estampado</button>
                         <button id="btnRotateBp">Rotar 90° (<span id="lblRotation">0°</span>)</button>
                     </div>
-                    <p style="font-size:0.74rem; color:var(--text-muted); margin:0;">
-                        Seleccione una compuerta o estructura, active Estampado y mueva el cursor sobre el mapa. Pulse <strong>R</strong> para rotar.
+                    <p style="font-size:0.73rem; color:var(--text-muted); margin:0;">
+                        Seleccione una compuerta o estructura y pulse <strong>R</strong> para rotar antes de estampar.
                     </p>
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Crear Nueva Plantilla desde el Mapa</div>
-                    <button class="tool-btn" data-tool="capture" style="width:100%; margin-bottom:0.45rem;">
-                        Seleccionar Region en el Tablero
-                    </button>
+                    <div class="group-title">Capturar desde el Tablero</div>
+                    <button class="tool-btn" data-tool="capture" style="width:100%; margin-bottom:0.45rem;">Seleccionar Region</button>
                     <div class="row">
-                        <input type="text" id="inpBpName" placeholder="Nombre de nueva plantilla...">
+                        <input type="text" id="inpBpName" placeholder="Nombre de plantilla...">
                         <button id="btnSaveCapturedBp" class="primary">Guardar</button>
                     </div>
-                    <div id="lblCaptureStatus" style="font-size:0.73rem; color:var(--text-muted);">
+                    <div id="lblCaptureStatus" style="font-size:0.72rem; color:var(--text-muted);">
                         Arrastre un rectangulo sobre el mapa con la herramienta de captura.
                     </div>
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Catalogo de Compuertas y Estructuras</div>
+                    <div class="group-title">Catalogo de Compuertas</div>
                     <div id="blueprintList" class="blueprint-list"></div>
                 </div>
             </div>
 
             <div id="tabTelemetry" class="tab-content">
                 <div class="group">
-                    <div class="group-title">Visualizacion Topologica</div>
+                    <div class="group-title">Capas Visuales</div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkGraphOverlay">
-                        <label for="chkGraphOverlay" style="margin:0;">Mostrar Grafo Territorial (Centroides y Fronteras)</label>
+                        <label for="chkGraphOverlay" style="margin:0;">Mostrar Grafo Territorial</label>
                     </div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkCityRadius" checked>
-                        <label for="chkCityRadius" style="margin:0;">Mostrar perimetro de administracion urbana al inspeccionar</label>
+                        <label for="chkCityRadius" style="margin:0;">Radio urbano al inspeccionar</label>
                     </div>
                     <div class="checkbox-row">
                         <input type="checkbox" id="chkShowGrid" checked>
-                        <label for="chkShowGrid" style="margin:0;">Mostrar rejilla y detalles LOD con zoom alto</label>
+                        <label for="chkShowGrid" style="margin:0;">Rejilla y detalles con zoom alto</label>
                     </div>
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Historial de Area por Equipo</div>
+                    <div class="group-title">Evolucion de Area</div>
                     <canvas id="telemetryCanvas" width="300" height="130"></canvas>
                 </div>
 
                 <div class="group">
-                    <div class="group-title">Resumen en Tiempo Real</div>
+                    <div class="group-title">Resumen por Faccion</div>
                     <table class="team-stats-table">
                         <thead>
-                            <tr>
-                                <th>Equipo</th>
-                                <th>Nac.</th>
-                                <th>Ciud.</th>
-                                <th>Area</th>
-                                <th>Tropas</th>
-                            </tr>
+                            <tr><th>Eq.</th><th>Nac.</th><th>Ciud.</th><th>Area</th><th>Tropas</th></tr>
                         </thead>
                         <tbody id="telemetryTableBody"></tbody>
                     </table>
@@ -1039,9 +481,9 @@
             <div class="canvas-stage">
                 <canvas id="simCanvas"></canvas>
 
-                <!-- Paleta Vertical de Acciones del Modo Sandbox -->
+                <!-- Paleta Vertical Sandbox -->
                 <div class="sandbox-palette only-sandbox" aria-label="Paleta de herramientas Sandbox">
-                    <div class="sandbox-palette-title">Acciones</div>
+                    <div class="sandbox-palette-title">Herramientas</div>
                     <button class="tool-btn active-tool" data-tool="brush">Pincel</button>
                     <button class="tool-btn" data-tool="fill">Cubeta</button>
                     <button class="tool-btn" data-tool="line">Linea</button>
@@ -1055,41 +497,90 @@
                     <button class="tool-btn" data-tool="inspect">Inspeccion</button>
                 </div>
 
-                <!-- Banner de Fundacion Urbana en Pausa -->
+                <!-- Banners y Registro de Eventos -->
+                <div id="tutorialBanner" class="city-banner" style="top:50px; border-color:#38bdf8; color:#e0f2fe; max-width:740px;">
+                    <span id="lblTutorialText"></span>
+                    <button id="btnTutorialNext" style="white-space:nowrap;">Siguiente paso</button>
+                </div>
+                <div id="pauseBanner" class="pause-banner only-tactical hidden">
+                    PAUSA TACTICA — Planifica tus ordenes (Q: Consolidar / W: Expandir) y pulsa Espacio para iniciar
+                </div>
+                <div id="actionFeed" class="action-feed only-tactical"></div>
+
                 <div id="cityPauseBanner" class="city-banner">
-                    <span>Simulacion pausada: seleccione una celda candidata resaltada en verde para fundar una Ciudad (60 suministros).</span>
+                    <span>Simulacion pausada: seleccione una celda candidata resaltada en verde para fundar una Ciudad (60 sum.).</span>
                     <button id="btnCancelCityFound">Cancelar</button>
                 </div>
 
-                <!-- Cajon Flotante: Mejoras en Tiempo Real (Campana y Survival) -->
-                <div id="drawerUpgrades" class="tactical-drawer only-tactical hidden">
+                <!-- Leyenda Visual Desplegable -->
+                <div id="legendPopover" class="legend-popover only-tactical hidden">
                     <div class="drawer-header">
-                        <span>Mejoras Doctrinales</span>
-                        <button id="btnCloseUpgrades" style="padding:0.15rem 0.45rem;">Cerrar</button>
+                        <span>Leyenda Visual</span>
+                        <button id="btnCloseLegend" style="padding:0.12rem 0.45rem;">Cerrar</button>
                     </div>
-                    <div class="drawer-body">
-                        <p style="font-size:0.74rem; color:var(--text-muted); margin:0; line-height:1.4;">
-                            Invierta sus suministros acumulados para mejorar permanentemente su nacion hasta el Nivel 5.
-                        </p>
-                        <button class="buy-upg-btn" data-stat="0" style="text-align:left;"></button>
-                        <button class="buy-upg-btn" data-stat="1" style="text-align:left;"></button>
-                        <button class="buy-upg-btn" data-stat="2" style="text-align:left;"></button>
-                        <button class="buy-upg-btn" data-stat="3" style="text-align:left;"></button>
-                        <button class="buy-upg-btn" data-stat="4" style="text-align:left;"></button>
-                        <button class="buy-upg-btn" data-stat="5" style="text-align:left;"></button>
+                    <div class="drawer-body" style="gap:0.55rem;">
+                        <div class="group-title" style="margin:0;">Terrenos</div>
+                        <div class="legend-grid">
+                            <div class="legend-item"><span class="legend-dot" style="background:#588860;"></span>Pradera (H)</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#2e8b57;"></span>Fertil (R) 2x</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#78716c;"></span>Bastion (F)</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#3f5238;"></span>Pantano (S)</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#fde68a;"></span>Camino (T)</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#facc15;"></span>Ciudad (C)</div>
+                        </div>
+                        <div class="group-title" style="margin:0.2rem 0 0;">Estados y Fronteras</div>
+                        <div class="legend-grid">
+                            <div class="legend-item"><span class="legend-dot" style="background:#cbd5e1;"></span>Consolidar</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#38bdf8;"></span>Expandir</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#facc15;"></span>Invadiendo</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#22d3ee;"></span>Cabeza Playa</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#f472b6;"></span>Retaguardia</div>
+                            <div class="legend-item"><span class="legend-dot" style="background:#f87171;"></span>Desorganizada</div>
+                        </div>
                     </div>
                 </div>
 
-                <!-- Cajon Flotante: Estado y Balance de Facciones (Campana y Survival) -->
+                <!-- Panel Lateral Desplegable: Doctrina y Mejoras -->
+                <div id="drawerUpgrades" class="upgrade-sidepanel only-tactical collapsed">
+                    <button id="btnUpgradeHandle" class="upgrade-handle" title="Abrir o cerrar panel de Doctrina">DOCTRINA</button>
+                    <div class="drawer-header">
+                        <span>Doctrina e Investigacion</span>
+                        <button id="btnCloseUpgrades" style="padding:0.15rem 0.45rem;">Ocultar</button>
+                    </div>
+                    <div class="drawer-body">
+                        <div id="tankResearchCard" class="research-card">
+                            <div class="group-title" style="margin:0; color:#fde047;">Unidad Especial</div>
+                            <p style="font-size:0.72rem; color:var(--text-muted); margin:0; line-height:1.4;">
+                                Desbloquea el Tanque de Ruptura en ciudades (130 sum., recarga de 110t).
+                            </p>
+                            <button id="btnResearchTank" style="justify-content:flex-start; font-weight:600;"></button>
+                        </div>
+                        <div class="group-title" style="margin:0.15rem 0 0;">Operaciones de Excedente</div>
+                        <button id="btnMilitaryDrills" class="surplus-op-btn">Maniobras de Estado Mayor (+4.0 Exp) — 220 sum.</button>
+                        <button id="btnDemobilize" class="surplus-op-btn" style="text-align:left;">Desmovilizacion de Emergencia (Gratis -> +Sum.)</button>
+                        <button id="btnRequisition" class="surplus-op-btn" style="text-align:left;">Requisa Nacional (-15% Coh. -> +160 sum.)</button>
+                        <button id="btnRescueOp" class="surplus-op-btn" style="text-align:left;">Operacion de Rescate (Cancela Colapso, +45 Coh.) — 380 sum.</button>
+                        <button id="btnReinforceBorders" class="surplus-op-btn">Movilizacion Fronteriza (+3 tropas/frente) — 260 sum.</button>
+                        <div class="group-title" style="margin:0.15rem 0 0;">Mejoras Permanentes (Nv. 1-5)</div>
+                        <button class="buy-upg-btn" data-stat="0"></button>
+                        <button class="buy-upg-btn" data-stat="1"></button>
+                        <button class="buy-upg-btn" data-stat="2"></button>
+                        <button class="buy-upg-btn" data-stat="3"></button>
+                        <button class="buy-upg-btn" data-stat="4"></button>
+                        <button class="buy-upg-btn" data-stat="5"></button>
+                    </div>
+                </div>
+
+                <!-- Cajon Flotante: Estado Estrategico -->
                 <div id="drawerStats" class="tactical-drawer only-tactical hidden">
                     <div class="drawer-header">
                         <span>Estado Estrategico</span>
                         <button id="btnCloseStats" style="padding:0.15rem 0.45rem;">Cerrar</button>
                     </div>
                     <div class="drawer-body">
-                        <div id="lblObjectiveSummary" style="font-size:0.75rem; color:#bfdbfe; line-height:1.45;"></div>
-                        <div class="group" style="padding-bottom:0.55rem;">
-                            <div class="group-title">Resumen de Facciones</div>
+                        <div id="lblObjectiveSummary" style="font-size:0.76rem; color:#bae6fd; line-height:1.45;"></div>
+                        <div class="group" style="padding:0.55rem;">
+                            <div class="group-title">Balance de Facciones</div>
                             <table class="team-stats-table">
                                 <thead>
                                     <tr><th>Eq.</th><th>Ciud.(P)</th><th>Area</th><th>Tropas</th><th>Sum.</th></tr>
@@ -1097,29 +588,28 @@
                                 <tbody id="campStatsBody"></tbody>
                             </table>
                         </div>
-                        <div class="group" style="padding-bottom:0.55rem;">
-                            <div class="group-title">Doctrina y Recursos</div>
-                            <p style="font-size:0.72rem; color:var(--text-muted); margin:0; line-height:1.45;">
-                                Suministros sin techo bloqueante y Experiencia permanente al capturar celdas, retaguardias debiles o ciudades. Las naciones compactas golpean con mayor potencia ofensiva; las extensas dominan por renta pasiva y masa.
-                            </p>
-                        </div>
                         <div class="checkbox-row" style="margin:0;">
                             <input type="checkbox" id="chkCampGraphOverlay">
-                            <label for="chkCampGraphOverlay" style="margin:0;">Mostrar Grafo Territorial</label>
+                            <label for="chkCampGraphOverlay" style="margin:0;">Superponer Grafo Territorial</label>
                         </div>
                     </div>
                 </div>
 
-                <!-- Paleta Horizontal de Acciones Tacticas (Campana y Survival) -->
-                <div class="tactical-palette-dock only-tactical" aria-label="Paleta de acciones tacticas">
+                <!-- Dock de Mando Tactico Reorganizado -->
+                <div class="tactical-palette-dock only-tactical" aria-label="Paleta de mando tactico">
                     <div id="lblCampActionHint" class="tactical-hint">
-                        Seleccione una accion tactica en la paleta inferior o pulse las teclas 1 a 9.
+                        Seleccione una postura o una orden tactica (teclas Q, W y 1 a 5).
                     </div>
 
                     <div id="tacticalContextBar" class="tactical-context-bar visible">
                         <div id="ctxDirected" class="tactical-context-group active">
-                            <label for="selCampSendAmt">Envio dirigido (Cabeza de playa):</label>
-                            <select id="selCampSendAmt">
+                            <span style="color:var(--text-muted); font-size:0.73rem;">Intensidad del peloton:</span>
+                            <div id="segDispatchAmt" class="segmented-control">
+                                <button type="button" class="seg-btn" data-val="0">15% · 5 sum.</button>
+                                <button type="button" class="seg-btn active" data-val="1">35% · 12 sum.</button>
+                                <button type="button" class="seg-btn" data-val="2">60% · 25 sum.</button>
+                            </div>
+                            <select id="selCampSendAmt" class="native-sync-select">
                                 <option value="0">Baja — 15% tropas (5 sum.)</option>
                                 <option value="1" selected>Media — 35% tropas (12 sum.)</option>
                                 <option value="2">Alta — 60% tropas (25 sum.)</option>
@@ -1127,95 +617,131 @@
                         </div>
 
                         <div id="ctxInvade" class="tactical-context-group">
-                            <span>Ofensiva libre (Bresenham): clic en su nacion y apunte al objetivo.</span>
+                            <span style="color:#cbd5e1;">Clic en territorio propio y luego en el punto objetivo.</span>
                             <span id="lblInvasionStatus" class="invasion-status-tag"></span>
                         </div>
 
                         <div id="ctxProduce" class="tactical-context-group">
-                            <label for="selCampUnitType">Unidad urbana (Ciudad -> Objetivo):</label>
-                            <select id="selCampUnitType">
-                                <option value="1">Tanque de Ruptura — 65 sum. (24t)</option>
-                                <option value="2">Avion de Transporte — 55 sum. (22t)</option>
-                                <option value="3">Enviar Bomba — 90 sum. (34t)</option>
-                                <option value="4">Bomba Mejorada — 140 sum. (50t)</option>
-                                <option value="5">Artilleria de Asedio — 75 sum. (28t)</option>
-                                <option value="6">Convoy Ingenieros — 40 sum. (18t)</option>
+                            <div id="unitCardsBar" class="unit-cards-bar">
+                                <button type="button" class="unit-card-btn" data-unit="1" id="cardUnitTank">
+                                    <span class="unit-card-title">Tanque</span>
+                                    <span class="unit-card-sub" id="lblCardTankSub">Requiere Investigacion</span>
+                                </button>
+                                <button type="button" class="unit-card-btn active" data-unit="5" id="cardUnitArty">
+                                    <span class="unit-card-title">Artilleria</span>
+                                    <span class="unit-card-sub">75 sum. · 28t · Alc. 10</span>
+                                </button>
+                                <button type="button" class="unit-card-btn" data-unit="2" id="cardUnitPlane">
+                                    <span class="unit-card-title">Avion</span>
+                                    <span class="unit-card-sub">55 sum. · 22t · Anti-Art.</span>
+                                </button>
+                            </div>
+                            <select id="selCampUnitType" class="native-sync-select">
+                                <option value="1" id="optUnitTank">Tanque de Ruptura [Requiere Investigacion]</option>
+                                <option value="5" selected>Artilleria de Asedio — 75 sum.</option>
+                                <option value="2">Avion de Infiltracion — 55 sum.</option>
                             </select>
+                            <button class="camp-tool danger" data-ctool="cancelProd" style="white-space:nowrap;">Cancelar prod.</button>
                         </div>
                     </div>
 
+                    <div id="hangarBar" class="tactical-context-bar" style="padding:0.3rem 0.55rem; gap:0.4rem;">
+                        <span style="font-size:0.72rem; color:#94a3b8; font-weight:600;">HANGAR:</span>
+                        <div id="hangarSlots" style="display:flex; gap:4px;"></div>
+                        <button id="btnLaunchHangarAll" class="primary" style="padding:0.24rem 0.55rem; font-size:0.72rem;" disabled>Lanzar Todo</button>
+                    </div>
                     <div class="tactical-palette">
-                        <button class="pal-btn camp-tool active-tool" data-ctool="directed" data-cd="0">
-                            <span class="pal-key">1</span>
-                            <span class="pal-name">Enviar</span>
-                            <span class="pal-meta" id="lblCostDirected">12 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="invade" data-cd="1">
-                            <span class="pal-key">2</span>
-                            <span class="pal-name">Invadir</span>
-                            <span class="pal-meta">Din. sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="produce">
-                            <span class="pal-key">3</span>
-                            <span class="pal-name">Producir</span>
-                            <span class="pal-meta">Urbana</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="city" data-cd="4">
-                            <span class="pal-key">4</span>
-                            <span class="pal-name">Ciudad</span>
-                            <span class="pal-meta">60 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="fortify" data-cd="2">
-                            <span class="pal-key">5</span>
-                            <span class="pal-name">Fortificar</span>
-                            <span class="pal-meta">30 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="road" data-cd="3">
+                        <div class="pal-group">
+                            <span class="pal-group-label">Postura</span>
+                            <div class="pal-group-row">
+                                <button class="pal-btn posture-btn active-posture" data-posture="0" title="Detiene expansion y acelera atrincheramiento (+25% recup.)">
+                                    <span class="pal-key">Q</span>
+                                    <span class="pal-name">Consolidar</span>
+                                    <span class="pal-meta" style="color:#cbd5e1;">Defensa +25%</span>
+                                </button>
+                                <button class="pal-btn posture-btn" data-posture="1" title="Habilita crecimiento organico sobre terreno neutral">
+                                    <span class="pal-key">W</span>
+                                    <span class="pal-name">Expandir</span>
+                                    <span class="pal-meta" style="color:#7dd3fc;">Crecimiento</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pal-sep"></div>
+
+                        <div class="pal-group">
+                            <span class="pal-group-label">Ofensiva</span>
+                            <div class="pal-group-row">
+                                <button class="pal-btn camp-tool active-tool" data-ctool="directed" data-cd="0">
+                                    <span class="pal-key">1</span>
+                                    <span class="pal-name">Enviar</span>
+                                    <span class="pal-meta" id="lblCostDirected">12 sum.</span>
+                                    <span class="pal-cd"></span>
+                                </button>
+                                <button class="pal-btn camp-tool" data-ctool="invade" data-cd="1">
+                                    <span class="pal-key">2</span>
+                                    <span class="pal-name">Invadir</span>
+                                    <span class="pal-meta">Segun area</span>
+                                    <span class="pal-cd"></span>
+                                </button>
+                                <button class="pal-btn camp-tool" data-ctool="produce">
+                                    <span class="pal-key">3</span>
+                                    <span class="pal-name">Producir</span>
+                                    <span class="pal-meta">Unidades</span>
+                                    <span class="pal-cd"></span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pal-sep"></div>
+
+                        <div class="pal-group">
+                            <span class="pal-group-label">Logistica</span>
+                            <div class="pal-group-row">
+                                <button class="pal-btn camp-tool" data-ctool="road" data-cd="3">
+                                    <span class="pal-key">4</span>
+                                    <span class="pal-name">Camino T</span>
+                                    <span class="pal-meta">10/celda</span>
+                                    <span class="pal-cd"></span>
+                                </button>
+                                <button class="pal-btn camp-tool" data-ctool="city" data-cd="4">
+                                    <span class="pal-key">5</span>
+                                    <span class="pal-name">Ciudad</span>
+                                    <span class="pal-meta">60 sum.</span>
+                                    <span class="pal-cd"></span>
+                                </button>
+                        <button class="pal-btn camp-tool" data-ctool="fortify" data-cd="2" title="Traza linea temporal de bastiones (120t) que debilita tanques enemigos">
                             <span class="pal-key">6</span>
-                            <span class="pal-name">Camino T</span>
-                            <span class="pal-meta">15 sum.</span>
+                            <span class="pal-name">Bastion</span>
+                            <span class="pal-meta">25/celda</span>
                             <span class="pal-cd"></span>
                         </button>
-                        <button class="pal-btn camp-tool" data-ctool="aa">
-                            <span class="pal-key">7</span>
-                            <span class="pal-name">Antiaereo</span>
-                            <span class="pal-meta">45 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="scorch" data-cd="5">
-                            <span class="pal-key">8</span>
-                            <span class="pal-name">Arrasar</span>
-                            <span class="pal-meta">20 sum.</span>
-                            <span class="pal-cd"></span>
-                        </button>
-                        <button class="pal-btn camp-tool" data-ctool="cancelProd">
-                            <span class="pal-key">9</span>
-                            <span class="pal-name">Cancelar</span>
-                            <span class="pal-meta">Prod.</span>
-                            <span class="pal-cd"></span>
-                        </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
                 <!-- Minimapa -->
                 <div class="minimap-wrapper">
-                    <canvas id="minimapCanvas" width="180" height="135"></canvas>
+                    <canvas id="minimapCanvas" width="176" height="132"></canvas>
+                    <div class="minimap-footer">
+                        <span>Radar Tactico</span>
+                        <span>Clic para centrar</span>
+                    </div>
                 </div>
             </div>
 
-            <!-- Arbol de Historial Exclusivo de Sandbox -->
-            <div class="timeline-dock only-sandbox">
+            <!-- Arbol de Historial Exclusivo de Sandbox (Colapsable) -->
+            <div id="timelineDock" class="timeline-dock only-sandbox">
                 <div class="timeline-header">
-                    <span><strong>Arbol N-ario de Historial (Linea de Tiempo)</strong> — Haga clic en cualquier nodo para saltar de rama</span>
-                    <span id="lblTreeNodes">Nodos: 1</span>
+                    <span><strong>Arbol N-ario de Historial</strong> — Pulse un nodo para saltar de rama</span>
+                    <div style="display:flex; align-items:center; gap:0.6rem;">
+                        <span id="lblTreeNodes">Nodos: 1</span>
+                        <button id="btnToggleTimeline" style="padding:0.1rem 0.45rem; font-size:0.68rem;">Contraer</button>
+                    </div>
                 </div>
                 <div class="timeline-scroll">
-                    <canvas id="timelineCanvas" width="900" height="62"></canvas>
+                    <canvas id="timelineCanvas" width="900" height="64"></canvas>
                 </div>
             </div>
 
@@ -1227,7 +753,8 @@
         </section>
     </main>
 
-    <script src="engine.js"></script>
-    <script src="app.js"></script>
+    <script src="engine.js?v=10"></script>
+    <script src="app.js?v=10"></script>
+    <script src="ui_redesign.js?v=5"></script>
 </body>
 </html>
