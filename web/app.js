@@ -3814,3 +3814,446 @@ Module.onRuntimeInitialized = () => {
         }
     }, 150);
 })();
+
+
+// === Autoguardado Persistente por Modo, Menu de Pausa y Fondo de 4 Bots ===
+(function setupAutosaveAndTitleScreen() {
+    const STORE_KEY = "ca_autosave_sessions_v2";
+    const LEGACY_KEY = "ca_autosave_session_v1";
+    let lastAutosavedTick = -1;
+    let lastAutosavedMode = "";
+
+    function readStore() {
+        try {
+            const raw = localStorage.getItem(STORE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.sessions) return parsed;
+            }
+            const oldRaw = localStorage.getItem(LEGACY_KEY);
+            if (oldRaw) {
+                const old = JSON.parse(oldRaw);
+                if (old && old.meta && old.world) {
+                    const mode = old.meta.mode || "campaign";
+                    const migrated = { lastMode: mode, sessions: { [mode]: old } };
+                    localStorage.setItem(STORE_KEY, JSON.stringify(migrated));
+                    return migrated;
+                }
+            }
+        } catch {}
+        return { lastMode: null, sessions: {} };
+    }
+
+    function writeStore(store) {
+        try {
+            localStorage.setItem(STORE_KEY, JSON.stringify(store));
+        } catch (err) {
+            console.warn("No se pudo escribir el autoguardado:", err);
+        }
+    }
+
+    function buildSessionMeta() {
+        const pTeam = typeof getPlayerTeamId === "function" ? getPlayerTeamId() : 1;
+        const upgrades = [];
+        for (let i = 0; i < 6; i++) upgrades.push(Module._get_upgrade_level ? Module._get_upgrade_level(i) : 0);
+        return {
+            mode: appGameMode,
+            modeCode: appGameMode === "campaign" ? 1 : (appGameMode === "survival" ? 2 : 0),
+            campaignLevel: Module._get_campaign_level ? Module._get_campaign_level() : 0,
+            survivalSeed: typeof currentSurvivalSeed !== "undefined" ? currentSurvivalSeed : 2026,
+            tick: Module._get_tick ? Module._get_tick() : 0,
+            treasury: Module._get_team_treasury ? Module._get_team_treasury(pTeam) : 0,
+            hangarLevel: Module._get_hangar_level ? Module._get_hangar_level() : 0,
+            posture: Module._get_team_posture ? Module._get_team_posture(pTeam) : 0,
+            autoCity: Module._get_player_auto_city ? Module._get_player_auto_city() : 0,
+            upgrades,
+            badge: (typeof lblModeBadge !== "undefined" && lblModeBadge) ? lblModeBadge.textContent : appGameMode
+        };
+    }
+
+    function saveAutosaveNow() {
+        if (typeof Module === "undefined" || !Module._get_width) return false;
+        if (appGameMode !== "campaign" && appGameMode !== "survival" && appGameMode !== "sandbox") return false;
+        if (Module._get_tutorial_phase && Module._get_tutorial_phase() > 0) return false;
+        if (appGameMode !== "sandbox" && Module._get_campaign_status && Module._get_campaign_status() !== 0) return false;
+        try {
+            const meta = buildSessionMeta();
+            const store = readStore();
+            store.sessions[meta.mode] = { meta, world: serializeCurrentWorld(), ts: Date.now() };
+            store.lastMode = meta.mode;
+            writeStore(store);
+            lastAutosavedTick = meta.tick;
+            lastAutosavedMode = meta.mode;
+            return true;
+        } catch (err) {
+            console.warn("Error al guardar sesion:", err);
+            return false;
+        }
+    }
+
+    window.saveCurrentSessionAutosave = saveAutosaveNow;
+
+    function clearAutosaveForMode(mode) {
+        const store = readStore();
+        if (mode && store.sessions[mode]) delete store.sessions[mode];
+        const remaining = Object.keys(store.sessions);
+        if (remaining.length === 0) {
+            store.lastMode = null;
+        } else if (!store.lastMode || !store.sessions[store.lastMode]) {
+            remaining.sort((a, b) => (store.sessions[b].ts || 0) - (store.sessions[a].ts || 0));
+            store.lastMode = remaining[0];
+        }
+        writeStore(store);
+        refreshContinueButton();
+    }
+
+    function formatMetaTag(meta) {
+        if (meta.mode === "campaign") return `Campana · Nivel ${meta.campaignLevel || 1} · Tick ${meta.tick}`;
+        if (meta.mode === "survival") return `Survival · Semilla #${meta.survivalSeed} · Tick ${meta.tick}`;
+        return `Sandbox · Tick ${meta.tick}`;
+    }
+
+    function refreshContinueButton() {
+        const btn = document.getElementById("btnMenuContinue");
+        const lbl = document.getElementById("lblContinueMeta");
+        const otherRow = document.getElementById("otherSavesRow");
+        if (!btn || !lbl) return;
+
+        const store = readStore();
+        const modes = Object.keys(store.sessions || {}).filter(k => store.sessions[k] && store.sessions[k].meta && store.sessions[k].world);
+        if (modes.length === 0) {
+            btn.classList.add("hidden");
+            if (otherRow) { otherRow.innerHTML = ""; otherRow.classList.add("hidden"); }
+            return;
+        }
+
+        const primaryMode = (store.lastMode && store.sessions[store.lastMode]) ? store.lastMode : modes[0];
+        const primary = store.sessions[primaryMode];
+        btn.dataset.resumeMode = primaryMode;
+        lbl.textContent = formatMetaTag(primary.meta);
+        btn.classList.remove("hidden");
+
+        if (otherRow) {
+            const others = modes.filter(m => m !== primaryMode);
+            if (others.length === 0) {
+                otherRow.innerHTML = "";
+                otherRow.classList.add("hidden");
+            } else {
+                otherRow.innerHTML = others.map(m => {
+                    const meta = store.sessions[m].meta;
+                    return `<button class="vg-other-save-pill" data-resume-mode="${m}">Retomar ${formatMetaTag(meta)}</button>`;
+                }).join("");
+                otherRow.classList.remove("hidden");
+                otherRow.querySelectorAll(".vg-other-save-pill").forEach(pill => {
+                    pill.addEventListener("click", () => restoreFromMode(pill.dataset.resumeMode));
+                });
+            }
+        }
+    }
+
+    function restoreFromMode(mode) {
+        const store = readStore();
+        const saved = store.sessions && store.sessions[mode];
+        if (!saved || !saved.meta || !saved.world) return false;
+        const m = saved.meta;
+
+        if (typeof stopMenuDemo === "function") stopMenuDemo();
+        stopSimulation();
+        loadSerializedWorld(saved.world);
+
+        if (m.mode === "campaign" || m.mode === "survival") {
+            Module._start_campaign_from_current(1, 0);
+            if (Array.isArray(m.upgrades)) {
+                for (let i = 0; i < m.upgrades.length; i++) {
+                    for (let k = 0; k < m.upgrades[i]; k++) Module._apply_campaign_upgrade(i);
+                }
+            }
+            if (Module._restore_session_meta) {
+                Module._restore_session_meta(m.modeCode, m.campaignLevel, m.survivalSeed, m.tick, m.treasury, m.hangarLevel, m.posture, m.autoCity);
+            }
+            if (m.mode === "survival" && typeof currentSurvivalSeed !== "undefined") currentSurvivalSeed = m.survivalSeed;
+            setAppMode(m.mode);
+            if (typeof lblModeBadge !== "undefined" && lblModeBadge) lblModeBadge.textContent = m.badge || m.mode;
+            setTacticalAction("directed");
+        } else {
+            setAppMode("sandbox");
+        }
+
+        store.lastMode = mode;
+        writeStore(store);
+        lastAutosavedTick = m.tick;
+        lastAutosavedMode = mode;
+
+        document.getElementById("mainMenuModal")?.classList.add("hidden");
+        document.getElementById("pauseMenuModal")?.classList.add("hidden");
+        resizeCanvas();
+        resetCamera();
+        renderAll();
+        return true;
+    }
+
+    function openPauseMenu() {
+        if (appGameMode === "menu") return;
+        stopSimulation();
+        if (typeof stopMenuDemo === "function") stopMenuDemo();
+        saveAutosaveNow();
+        document.getElementById("mainMenuModal")?.classList.add("hidden");
+        const pm = document.getElementById("pauseMenuModal");
+        pm?.classList.remove("hidden");
+    }
+    window.openSystemPauseMenu = openPauseMenu;
+
+    function wireTitleAndPause() {
+        // Interceptar en fase de captura para bloquear cualquier listener heredado que abra el menu principal
+        document.addEventListener("click", (evt) => {
+            if (evt.target && evt.target.closest && evt.target.closest("#btnBackMenu")) {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                openPauseMenu();
+            }
+        }, true);
+
+        document.getElementById("btnPauseResume")?.addEventListener("click", () => {
+            document.getElementById("pauseMenuModal")?.classList.add("hidden");
+            renderAll();
+        });
+
+        document.getElementById("btnPauseSaveMap")?.addEventListener("click", () => {
+            const blob = new Blob([JSON.stringify(serializeCurrentWorld(), null, 2)], { type: "application/json" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `mapa_tick_${Module._get_tick()}.caworld.json`;
+            a.click();
+        });
+
+        document.getElementById("btnPauseRestart")?.addEventListener("click", () => {
+            document.getElementById("pauseMenuModal")?.classList.add("hidden");
+            if (appGameMode === "survival") startSurvivalUI(currentSurvivalSeed);
+            else if (appGameMode === "campaign") startCampaignLevelUI(Module._get_campaign_level() || 1);
+        });
+
+        document.getElementById("btnPauseToMain")?.addEventListener("click", () => {
+            stopSimulation();
+            saveAutosaveNow();
+            document.getElementById("pauseMenuModal")?.classList.add("hidden");
+            setAppMode("menu");
+            refreshContinueButton();
+            document.getElementById("mainMenuModal")?.classList.remove("hidden");
+        });
+
+        document.getElementById("btnMenuContinue")?.addEventListener("click", (e) => {
+            const mode = e.currentTarget.dataset.resumeMode || readStore().lastMode;
+            if (mode) restoreFromMode(mode);
+        });
+
+        const descEl = document.getElementById("lblMenuHoverDesc");
+        document.querySelectorAll(".vg-nav-btn").forEach(btn => {
+            const updateDesc = () => { if (descEl && btn.dataset.desc) descEl.textContent = btn.dataset.desc; };
+            btn.addEventListener("mouseenter", updateDesc);
+            btn.addEventListener("focus", updateDesc);
+        });
+
+        document.getElementById("btnEndBackMenu")?.addEventListener("click", () => {
+            clearAutosaveForMode(appGameMode);
+        });
+
+        setInterval(() => {
+            if (typeof Module === "undefined" || !Module._get_tick) return;
+            if (appGameMode === "menu") return;
+            const tk = Module._get_tick();
+            if (tk > 0 && (appGameMode !== lastAutosavedMode || tk - lastAutosavedTick >= 25 || lastAutosavedTick < 0)) {
+                saveAutosaveNow();
+            }
+        }, 2500);
+
+        window.addEventListener("beforeunload", () => {
+            if (appGameMode !== "menu") saveAutosaveNow();
+        });
+
+        refreshContinueButton();
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", wireTitleAndPause, { once: true });
+    } else {
+        wireTitleAndPause();
+    }
+
+    // Reemplazar _init_idle_demo por la batalla aleatoria de 4 equipos con 4 bots distintos
+    const waitDemoHook = setInterval(() => {
+        if (typeof Module !== "undefined" && typeof Module._init_menu_demo_4bots === "function") {
+            clearInterval(waitDemoHook);
+            Module._init_idle_demo = () => {
+                const seed = ((Date.now() & 0xffffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+                Module._init_menu_demo_4bots(seed || 1337);
+            };
+            refreshContinueButton();
+            if (typeof appGameMode !== "undefined" && appGameMode === "menu") {
+                Module._init_idle_demo();
+                if (typeof resizeCanvas === "function") resizeCanvas();
+                if (typeof resetCamera === "function") resetCamera();
+                if (typeof renderAll === "function") renderAll();
+            }
+        }
+    }, 100);
+})();
+
+// === Actualizacion Dinamica del Menu de Pausa del Sistema y Guia de Referencia ===
+(function enhanceSystemPauseAndGuide() {
+    let lastSaveClockStr = "Sin guardar aun";
+
+    function formatClockNow() {
+        return new Date().toTimeString().slice(0, 8);
+    }
+
+    function closeAllSecondaryPopups() {
+        if (typeof closeCityPopup === "function") closeCityPopup();
+        if (typeof setUpgradePanelOpen === "function") setUpgradePanelOpen(false);
+        document.getElementById("guideModal")?.classList.add("hidden");
+        document.getElementById("mainMenuModal")?.classList.add("hidden");
+    }
+
+    function updateSystemPauseMetrics() {
+        if (typeof Module === "undefined" || !Module._get_tick) return;
+        const pTeam = typeof getPlayerTeamId === "function" ? getPlayerTeamId() : 1;
+        const tk = Module._get_tick();
+        const w = Module._get_width ? Module._get_width() : 1;
+        const h = Module._get_height ? Module._get_height() : 1;
+        const area = Module._get_team_area ? Module._get_team_area(pTeam) : 0;
+        const pct = Math.min(100, Math.round((area * 100) / Math.max(1, w * h)));
+        const coh = Module._get_team_cohesion ? Module._get_team_cohesion(pTeam) : 100;
+        const colT = Module._get_team_collapse_ticks ? Module._get_team_collapse_ticks(pTeam) : 0;
+        const treas = Module._get_team_treasury ? Math.floor(Module._get_team_treasury(pTeam)) : 0;
+        const cap = Module._get_team_supply_cap ? Module._get_team_supply_cap(pTeam) : 350;
+        const inc = Module._get_team_income ? Module._get_team_income(pTeam) : 0;
+
+        const modeEl = document.getElementById("lblPauseModeTag");
+        if (modeEl && typeof lblModeBadge !== "undefined" && lblModeBadge) {
+            modeEl.textContent = lblModeBadge.textContent || appGameMode;
+        }
+        const tkEl = document.getElementById("lblPauseTick");
+        if (tkEl) tkEl.textContent = `Tick ${tk}`;
+
+        const terEl = document.getElementById("lblPauseTerritory");
+        if (terEl) terEl.textContent = `${pct}% (${area} celdas)`;
+
+        const cohEl = document.getElementById("lblPauseCohesion");
+        if (cohEl) {
+            cohEl.textContent = colT > 0 ? `${coh}% · COLAPSO (${colT}t)` : `${coh}%`;
+            cohEl.className = "sys-metric-val " + (colT > 0 || coh < 35 ? "danger" : (coh < 65 ? "warn" : "good"));
+        }
+
+        const supEl = document.getElementById("lblPauseSupply");
+        if (supEl) {
+            const sign = inc >= 0 ? "+" : "";
+            supEl.textContent = `${treas}/${cap} (${sign}${inc.toFixed(1)}/t)`;
+            supEl.className = "sys-metric-val " + (inc < 0 ? "danger" : (treas > cap ? "warn" : "good"));
+        }
+
+        const saveEl = document.getElementById("lblPauseAutosaveStatus");
+        if (saveEl) {
+            saveEl.textContent = `Autoguardado · Ultimo: ${lastSaveClockStr} (Tick ${tk})`;
+        }
+
+        const restartBtn = document.getElementById("btnPauseRestart");
+        if (restartBtn) {
+            restartBtn.style.display = (appGameMode === "campaign" || appGameMode === "survival") ? "flex" : "none";
+        }
+    }
+
+    function openGuideModal() {
+        document.getElementById("guideModal")?.classList.remove("hidden");
+    }
+
+    function closeGuideModal() {
+        document.getElementById("guideModal")?.classList.add("hidden");
+    }
+
+    function bindEnhancedUI() {
+        ["btnMenuOpenGuide", "btnPauseOpenGuide"].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const clone = el.cloneNode(true);
+            el.parentNode.replaceChild(clone, el);
+            clone.addEventListener("click", openGuideModal);
+        });
+
+        document.getElementById("btnCloseGuide")?.addEventListener("click", closeGuideModal);
+        document.getElementById("guideModal")?.addEventListener("click", (e) => {
+            if (e.target.id === "guideModal") closeGuideModal();
+        });
+
+        const pauseDescEl = document.getElementById("lblPauseHoverDesc");
+        document.querySelectorAll(".vg-pause-nav-btn").forEach(btn => {
+            const updateDesc = () => { if (pauseDescEl && btn.dataset.desc) pauseDescEl.textContent = btn.dataset.desc; };
+            btn.addEventListener("mouseenter", updateDesc);
+            btn.addEventListener("focus", updateDesc);
+        });
+
+        document.getElementById("btnPauseManualSave")?.addEventListener("click", () => {
+            if (typeof window.saveCurrentSessionAutosave === "function" && window.saveCurrentSessionAutosave()) {
+                lastSaveClockStr = formatClockNow();
+                updateSystemPauseMetrics();
+            }
+        });
+
+        const pm = document.getElementById("pauseMenuModal");
+        const mm = document.getElementById("mainMenuModal");
+        if (pm) {
+            const obs = new MutationObserver(() => {
+                if (!pm.classList.contains("hidden")) {
+                    closeAllSecondaryPopups();
+                    lastSaveClockStr = formatClockNow();
+                    updateSystemPauseMetrics();
+                }
+            });
+            obs.observe(pm, { attributes: true, attributeFilter: ["class"] });
+        }
+        if (mm && pm) {
+            const guardMain = new MutationObserver(() => {
+                if (!pm.classList.contains("hidden") && !mm.classList.contains("hidden")) {
+                    mm.classList.add("hidden");
+                }
+            });
+            guardMain.observe(mm, { attributes: true, attributeFilter: ["class"] });
+        }
+
+        // Fase de captura: intercepta Escape antes que cualquier escuchador legado para evitar pantallas duplicadas
+        window.addEventListener("keydown", (evt) => {
+            if (evt.key !== "Escape") return;
+            const guide = document.getElementById("guideModal");
+            if (guide && !guide.classList.contains("hidden")) {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                closeGuideModal();
+                return;
+            }
+            const pauseModal = document.getElementById("pauseMenuModal");
+            if (pauseModal && !pauseModal.classList.contains("hidden")) {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                pauseModal.classList.add("hidden");
+                if (typeof renderAll === "function") renderAll();
+                return;
+            }
+            if (typeof activeCityPopup !== "undefined" && activeCityPopup) {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                if (typeof closeCityPopup === "function") closeCityPopup();
+                return;
+            }
+            if (typeof appGameMode !== "undefined" && appGameMode !== "menu") {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                document.getElementById("mainMenuModal")?.classList.add("hidden");
+                if (typeof window.openSystemPauseMenu === "function") window.openSystemPauseMenu();
+            }
+        }, true);
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", bindEnhancedUI, { once: true });
+    } else {
+        bindEnhancedUI();
+    }
+})();

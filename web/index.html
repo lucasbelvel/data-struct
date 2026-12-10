@@ -8,44 +8,27 @@
 </head>
 <body data-mode="menu">
     <!-- Menu Principal -->
-    <div id="mainMenuModal" class="dc-overlay">
-        <div class="dc-panel">
-            <h1 class="dc-title">DOMINIO CELULAR</h1>
-            <p class="dc-sub">Estrategia territorial determinista sobre automata celular en punto fijo (32 bytes/celda).</p>
-            <div class="dc-grid">
-                <button class="dc-card" id="btnMenuOpenCampaign">
-                    <span class="dc-card-title">
-                        <svg viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-                        Campana
-                    </span>
-                    <span class="dc-card-desc">Cuatro escenarios tacticos progresivos con ventaja estructural (+10%), progresion permanente y opcion de saltar niveles.</span>
-                </button>
-                <button class="dc-card" id="btnMenuOpenSurvival">
-                    <span class="dc-card-title">
-                        <svg viewBox="0 0 24 24"><polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.8 5.8 21 7 14 2 9.3 9 8.5 12 2"/></svg>
-                        Survival
-                    </span>
-                    <span class="dc-card-desc">Islas generadas deterministamente por semilla con oleadas costeras crecientes y economia territorial.</span>
-                </button>
-                <button class="dc-card" id="btnMenuOpenSandbox">
-                    <span class="dc-card-title">
-                        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-                        Editor Sandbox
-                    </span>
-                    <span class="dc-card-desc">Laboratorio de simulacion: compuertas logicas, arbol de historial ramificado, parametros de faccion y prueba directa.</span>
-                </button>
-                <button class="dc-card" id="btnMenuOpenTutorial" style="grid-column: 1 / -1; border-color: #10b981; background: rgba(16, 185, 129, 0.14);">
-                    <span class="dc-card-title" style="color:#bbf7d0;">Tutorial Interactivo (Nivel 0)</span>
-                    <span class="dc-card-desc">Entrenamiento guiado en 5 fases: posturas, caminos, contrajuego contra Tanques y Artilleria, Hangar urbano y Colapso Sistemico.</span>
-                </button>
-                <button class="dc-card" id="btnMenuOpenGuide">
-                    <span class="dc-card-title">
-                        <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                        Guia de Referencia
-                    </span>
-                    <span class="dc-card-desc">Manual operativo de posturas territoriales, contrajuego entre unidades urbanas, economia asimetrica y terrenos.</span>
-                </button>
-            </div>
+    <div id="mainMenuModal" class="vg-title-screen">
+        <div class="vg-brand">
+            <h1 class="vg-title">DOMINIO CELULAR</h1>
+            <p class="vg-subtitle">Estrategia territorial determinista</p>
+        </div>
+
+        <nav class="vg-nav" aria-label="Menu principal">
+            <button class="vg-nav-btn continue-btn hidden" id="btnMenuContinue" data-desc="Retoma la ultima partida en curso conservando el tablero, suministros y mejoras.">
+                <span>Continuar</span>
+                <span class="vg-nav-sub" id="lblContinueMeta"></span>
+            </button>
+            <div id="otherSavesRow" class="vg-other-saves hidden"></div>
+            <button class="vg-nav-btn" id="btnMenuOpenCampaign" data-desc="Cuatro escenarios tacticos progresivos con desbloqueo de mejoras permanentes.">Campana</button>
+            <button class="vg-nav-btn" id="btnMenuOpenSurvival" data-desc="Islas generadas de forma determinista por semilla frente a oleadas crecientes.">Survival</button>
+            <button class="vg-nav-btn" id="btnMenuOpenTutorial" data-desc="Entrenamiento interactivo en cinco fases sobre posturas, contrajuego, hangar y colapso.">Tutorial</button>
+            <button class="vg-nav-btn" id="btnMenuOpenSandbox" data-desc="Editor completo de mapas, compuertas logicas, historial ramificado y pruebas directas.">Editor Sandbox</button>
+            <button class="vg-nav-btn" id="btnMenuOpenGuide" data-desc="Referencia rapida de unidades, posturas, economia logistica y tipos de terreno.">Guia de Referencia</button>
+        </nav>
+
+        <div class="vg-footer-desc" id="lblMenuHoverDesc">
+            Seleccione un modo de juego para comenzar.
         </div>
     </div>
 
@@ -75,41 +58,7 @@
         </div>
     </div>
 
-    <div id="guideModal" class="dc-overlay hidden">
-        <div class="dc-panel">
-            <div class="dc-head">
-                <h2>Guia de Referencia</h2>
-                <button id="btnCloseGuideModal">Cerrar</button>
-            </div>
-            <div class="dc-tabs">
-                <button class="dc-tab active" data-gtab="gtPosture">Posturas y Control</button>
-                <button class="dc-tab" data-gtab="gtUnits">Unidades y Contrajuego</button>
-                <button class="dc-tab" data-gtab="gtEcon">Asimetria y Suministros</button>
-                <button class="dc-tab" data-gtab="gtTerrain">Terrenos</button>
-            </div>
-            <div id="gtPosture" class="dc-tab-body active">
-                <p><strong>Pausa Tactica (Espacio):</strong> Cada escenario inicia en pausa para planificar. Un toque breve pausa o reanuda; mantener Espacio y arrastrar desplaza la camara.</p>
-                <p><strong>Consolidar (Q):</strong> Detiene la expansion automatica, duplica la velocidad de atrincheramiento y suma +25% de recuperacion para acumular excedente.</p>
-                <p><strong>Expandir (W):</strong> Habilita el crecimiento organico controlado sobre terreno neutral.</p>
-                <p><strong>Envio (1) e Invasion (2):</strong> Se encolan automaticamente si faltan requisitos, o se ejecutan al instante pagando doble suministro si estan en recarga.</p>
-            </div>
-            <div id="gtUnits" class="dc-tab-body">
-                <p><strong>Tanque de Ruptura:</strong> Se investiga en el panel de Doctrina (180 sum. y 10 Exp). Atraviesa territorio rival dejando un rastro continuo aliado.</p>
-                <p><strong>Artilleria de Asedio:</strong> Emplazada a distancia (alcance 10, 36 salvas), bombardea un rombo de radio 4, frena la regeneracion rival y destruye cualquier Tanque enemigo en su zona de fuego.</p>
-                <p><strong>Avion de Infiltracion:</strong> Vuela hasta 50 celdas para abrir una bolsa 3x3 y destruir cualquier Artilleria enemiga en radio 3 alrededor del impacto.</p>
-            </div>
-            <div id="gtEcon" class="dc-tab-body">
-                <p><strong>Curva asimetrica:</strong> Las naciones compactas golpean con mayor potencia ofensiva por celda y acumulan Experiencia permanente al capturar territorio o ciudades.</p>
-                <p><strong>Escala territorial:</strong> Controlar mayor area aumenta la capacidad de tropas por celda, fortalece los envios dirigidos, acelera los enfriamientos (45 y 110 celdas) y financia operaciones de excedente.</p>
-            </div>
-            <div id="gtTerrain" class="dc-tab-body">
-                <p><strong>Tierra Fertil (R):</strong> Duplica la recuperacion y aporta alta renta de suministros.</p>
-                <p><strong>Bastion (F):</strong> Multiplica la defensa regional, proyecta un aura de +35% a vecinos y frena el avance hostil.</p>
-                <p><strong>Pantano (S) y Selva (J):</strong> Encarecen la expansion y ralentizan unidades pesadas.</p>
-                <p><strong>Camino (T):</strong> Trazable en linea recta (tecla 4) sobre terreno no habitable (N) por 10 suministros por celda.</p>
-            </div>
-        </div>
-    </div>
+    
 
     <!-- Modal de Victoria / Derrota -->
     <div id="endGameModal" class="overlay-modal hidden">
@@ -753,8 +702,160 @@
         </section>
     </main>
 
-    <script src="engine.js?v=10"></script>
-    <script src="app.js?v=10"></script>
+    <script src="engine.js?v=14"></script>
+    <script src="app.js?v=15"></script>
     <script src="ui_redesign.js?v=5"></script>
+
+    <div id="pauseMenuModal" class="vg-pause-screen hidden">
+        <div class="vg-pause-top">
+            <div class="vg-brand">
+                <h1 class="vg-pause-title">PAUSA DEL SISTEMA</h1>
+                <p id="lblPauseModeTag" class="vg-subtitle">Campana</p>
+            </div>
+
+            <div class="vg-pause-metrics">
+                <div class="sys-metric-box">
+                    <span class="sys-metric-label">Tiempo Transcurrido</span>
+                    <span id="lblPauseTick" class="sys-metric-val">Tick 0</span>
+                </div>
+                <div class="sys-metric-box">
+                    <span class="sys-metric-label">Territorio Controlado</span>
+                    <span id="lblPauseTerritory" class="sys-metric-val">0%</span>
+                </div>
+                <div class="sys-metric-box">
+                    <span class="sys-metric-label">Cohesion Nacional</span>
+                    <span id="lblPauseCohesion" class="sys-metric-val good">100%</span>
+                </div>
+                <div class="sys-metric-box">
+                    <span class="sys-metric-label">Balance de Suministros</span>
+                    <span id="lblPauseSupply" class="sys-metric-val">0 / 350</span>
+                </div>
+            </div>
+
+            <div class="vg-pause-autosave">
+                <span id="lblPauseAutosaveStatus">Autoguardado activo</span>
+                <button id="btnPauseManualSave" style="padding:0.24rem 0.6rem; font-size:0.73rem;">Guardar ahora</button>
+            </div>
+        </div>
+
+        <nav class="vg-pause-nav" aria-label="Menu de pausa">
+            <button class="vg-nav-btn continue-btn vg-pause-nav-btn" id="btnPauseResume" data-desc="Cierra la pausa del sistema y regresa inmediatamente al tablero actual.">Reanudar Partida</button>
+            <button class="vg-nav-btn vg-pause-nav-btn" id="btnPauseOpenGuide" data-desc="Consulta los colores de terreno, unidades urbanas, contrajuego y reglas economicas.">Guia de Referencia</button>
+            <button class="vg-nav-btn vg-pause-nav-btn" id="btnPauseSaveMap" data-desc="Descarga una copia del tablero actual en formato .json para cargarla mas tarde.">Exportar Mapa (.json)</button>
+            <button class="vg-nav-btn vg-pause-nav-btn" id="btnPauseRestart" data-desc="Reinicia desde el inicio el nivel de Campana o la semilla de Survival actual.">Reiniciar Escenario</button>
+            <button class="vg-nav-btn vg-pause-nav-btn" id="btnPauseToMain" data-desc="Conserva la sesion autoguardada y regresa a la pantalla inicial.">Volver al Menu Principal</button>
+        </nav>
+
+        <div class="vg-footer-desc" id="lblPauseHoverDesc">
+            Partida detenida. Pulse Esc o Reanudar para volver al tablero.
+        </div>
+    </div>
+
+
+    <div id="guideModal" class="ref-guide-overlay hidden">
+        <div class="ref-guide-dialog">
+            <div class="ref-guide-head">
+                <h2>GUIA DE REFERENCIA TACTICA</h2>
+                <button id="btnCloseGuide" style="padding:0.28rem 0.75rem;">Cerrar</button>
+            </div>
+            <div class="ref-guide-body">
+                <div>
+                    <h3 class="ref-sec-title">1. Terrenos y Codigo Visual del Mapa</h3>
+                    <div class="ref-grid-2">
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#3b82f6"/></svg>
+                            <div><strong>Pradera Estandar (H)</strong>Territorio colonizable base. Genera renta moderada y sostiene guarnicion fronteriza.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#15803d"/><circle cx="9" cy="10" r="2.2" fill="#4ade80"/><circle cx="19" cy="18" r="2.5" fill="#4ade80"/><circle cx="18" cy="8" r="1.6" fill="#86efac"/></svg>
+                            <div><strong>Tierra Fertil (R)</strong>Multiplica los ingresos de suministros y acelera el crecimiento de tropas locales.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#0f172a"/><path d="M4 22 L12 8 L20 22 Z" fill="#1e293b"/><path d="M12 22 L18 11 L25 22 Z" fill="#334155"/></svg>
+                            <div><strong>Terreno No Habitable (N)</strong>Barrera natural infranqueable para la expansion comun. Solo se cruza mediante Caminos T o unidades aereas.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#3b82f6"/><line x1="2" y1="24" x2="26" y2="4" stroke="#facc15" stroke-width="4" stroke-dasharray="4 2"/></svg>
+                            <div><strong>Camino Transitado (T — Tecla 4)</strong>Trazo recto que acelera el avance de tropas y tiende puentes sobre zonas no habitables (N).</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#f59e0b"/><rect x="6" y="6" width="16" height="16" fill="#fef08a" stroke="#78350f" stroke-width="1.5"/></svg>
+                            <div><strong>Ciudad (C — Tecla 5)</strong>Nucleo economico y fabrica de unidades. Al hacer clic sobre ella se abre su menu de produccion y hangar.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" fill="#475569"/><rect x="3" y="3" width="22" height="22" fill="none" stroke="#e2e8f0" stroke-width="2.5" stroke-dasharray="5 2"/></svg>
+                            <div><strong>Bastion Temporal (F — Tecla 6)</strong>Linea defensiva de 120 ticks (max. 7 celdas) que detiene y debilita severamente a los tanques enemigos.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="ref-sec-title">2. Posturas Nacionales y Acciones Tacticas</h3>
+                    <div class="ref-grid-2">
+                        <div class="ref-item-card">
+                            <div><strong>Consolidar (Tecla Q)</strong>Detiene la expansion automatica, concentra tropas en la frontera para lanzar envios y reduce el mantenimiento logistico en un 65%.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Expandir (Tecla W)</strong>Ocupa de forma continua toda celda adyacente neutral o debil utilizando las reservas de tropas y suministros disponibles.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Envio (1) e Invasion (2)</strong>Transfieren tropas hacia el frente o lanzan un asalto en linea recta. Si faltan suministros, la orden queda encolada automaticamente.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Pausa Tactica (Espacio) vs. Pausa del Sistema (Esc)</strong>Espacio detiene el reloj sin ocultar el mapa para planificar; Esc abre el panel de control, metricas y autoguardado.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="ref-sec-title">3. Unidades Urbanas y Triangulo de Contrajuego</h3>
+                    <div class="ref-counter-bar">
+                        <span><strong>Artilleria</strong> demuele Bastiones</span>
+                        <span>·</span>
+                        <span><strong>Avion</strong> destruye Artilleria</span>
+                        <span>·</span>
+                        <span><strong>Bastion</strong> frena Tanques</span>
+                        <span>·</span>
+                        <span><strong>Tanque</strong> rompe frentes</span>
+                    </div>
+                    <div class="ref-grid-2">
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#0f172a"/><rect x="6" y="10" width="16" height="12" rx="2" fill="#38bdf8"/><rect x="11" y="13" width="8" height="6" fill="#e0f2fe"/><rect x="19" y="15" width="9" height="2.5" fill="#f8fafc"/></svg>
+                            <div><strong>Tanque de Ruptura (130 sum.)</strong>Requiere investigacion. Atraviesa lineas enemigas y, si logra romper un bastion activo, otorga Inercia de Ruptura (+30% ataque por 25 ticks).</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#0f172a"/><rect x="7" y="17" width="14" height="6" rx="1.5" fill="#fb923c"/><line x1="14" y1="18" x2="25" y2="8" stroke="#fed7aa" stroke-width="3"/><circle cx="11" cy="24" r="2.2" fill="#cbd5e1"/><circle cx="18" cy="24" r="2.2" fill="#cbd5e1"/></svg>
+                            <div><strong>Artilleria de Asedio (75 sum.)</strong>Bombardea a distancia sin exponerse al choque directo, desorganizando defensas y demoliendo bastiones enemigos.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <svg class="ref-swatch" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="#0f172a"/><polygon points="27,16 9,7 13,16 9,25" fill="#a78bfa"/><line x1="3" y1="16" x2="11" y2="16" stroke="#ddd6fe" stroke-width="1.8" stroke-dasharray="2 2"/></svg>
+                            <div><strong>Avion de Infiltracion (55 sum.)</strong>Sobrevola cualquier terreno o fortificacion para eliminar baterias de artilleria o golpear la retaguardia enemiga.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Hangar por Ciudad (Niveles 1 a 3)</strong>Investigacion global en el panel derecho. Permite almacenar hasta 3 vehiculos por ciudad, fijar sus destinos y lanzarlos juntos con <em>Lanzar Todo</em>.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="ref-sec-title">4. Economia, Deficit y Colapso Sistemico</h3>
+                    <div class="ref-grid-2">
+                        <div class="ref-item-card">
+                            <div><strong>Saturacion y Auto-Ciudad</strong>El indicador superior (actual/umbral) muestra su limite eficiente. <em>Auto-Ciudad</em> funda metropolis al superar 150 suministros solo cuando no hay ordenes en cola.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Recuperacion ante Deficit</strong>Si su balance neto es negativo, use <em>Desmovilizacion de Emergencia</em> (licencia tropas interiores por liquidez) o <em>Requisa Nacional</em> (-15% Cohesion por +160 sum.).</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Cohesion y Colapso (100 ticks)</strong>Perder ciudades, bastiones o multiples frentes reduce la Cohesion. Por debajo del 25%, la nacion colapsa durante 100 ticks sin regeneracion y con defensa reducida.</div>
+                        </div>
+                        <div class="ref-item-card">
+                            <div><strong>Operacion de Rescate (380 sum.)</strong>Disponible en el panel derecho cuando la Cohesion cae bajo 50% o durante un colapso activo; cancela el colapso de inmediato y restaura +45% de Cohesion.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 </body>
 </html>

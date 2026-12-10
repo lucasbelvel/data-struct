@@ -4650,6 +4650,27 @@ public:
         return true;
     }
 
+    void restoreSessionMeta(int modeCode, int campLv, uint32_t seedVal, int savedTick, float treasuryVal, int hangarLv, int postureVal, int autoCityVal) {
+        gameMode = modeCode;
+        campaignLevel = campLv;
+        survivalSeed = seedVal == 0 ? 2026u : seedVal;
+        campaignStatus = CAMP_PLAYING;
+        currentTick = savedTick > 0 ? savedTick : 0;
+        playerHangarLevel = hangarLv < 0 ? 0 : (hangarLv > 3 ? 3 : hangarLv);
+        playerAutoCity = (autoCityVal != 0);
+        if (playerTeamId > 0 && playerTeamId < teamTreasuryFP.size()) {
+            teamTreasuryFP[playerTeamId] = static_cast<int64_t>(treasuryVal * static_cast<float>(FP_ONE));
+        }
+        if (playerTeamId > 0 && playerTeamId < teamPostures.size()) {
+            teamPostures[playerTeamId] = (postureVal <= 0) ? 0 : 1;
+        }
+        if (playerTeamId > 0 && playerTeamId < teamConfigs.size()) {
+            applyPlayerUpgradesToTeam(static_cast<uint16_t>(playerTeamId));
+        }
+        rebuildActiveSet();
+        updateAllVisuals();
+    }
+
     void setPlayerAutoCity(bool enabled) { playerAutoCity = enabled; }
     bool getPlayerAutoCity() const { return playerAutoCity; }
 
@@ -5078,6 +5099,156 @@ public:
                 enterTutorialPhase(5);
             }
         }
+    }
+
+    void loadMenuDemo4Bots(uint32_t seed) {
+        gameMode = MODE_CAMPAIGN;
+        campaignLevel = 0;
+        campaignStatus = CAMP_PLAYING;
+        tutorialPhase = 0;
+        tutorialPauseReq = 0;
+        playerTeamId = 0;
+        playerAutoCity = false;
+        rules.cityMinNationArea = 18;
+        rules.cityMinGroupCells = 3;
+
+        int w = 72, h = 44;
+        initGrid(w, h, false);
+        resetPlayerUpgrades();
+
+        while (teamConfigs.size() <= 4) {
+            ensureTeamExists(0xFFF755A8u);
+        }
+
+        uint32_t rng = seed ? seed : 2463534242u;
+        auto nextRand = [&]() -> uint32_t {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            return rng;
+        };
+
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                Cell& c = currentGrid[index(x, y)];
+                c = Cell();
+                c.growthFactor = 68;
+            }
+        }
+
+        // Barreras naturales aleatorias (TERRAIN_N)
+        int numBarriers = 8 + static_cast<int>(nextRand() % 7);
+        for (int b = 0; b < numBarriers; ++b) {
+            int bx = 6 + static_cast<int>(nextRand() % (w - 12));
+            int by = 5 + static_cast<int>(nextRand() % (h - 10));
+            int rx = 2 + static_cast<int>(nextRand() % 4);
+            int ry = 2 + static_cast<int>(nextRand() % 4);
+            for (int dy = -ry; dy <= ry; ++dy) {
+                for (int dx = -rx; dx <= rx; ++dx) {
+                    if (dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry) {
+                        int nx = bx + dx, ny = by + dy;
+                        if (inBounds(nx, ny)) {
+                            Cell& c = currentGrid[index(nx, ny)];
+                            c.terrain = TERRAIN_N;
+                            c.clearTransitData();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Zonas fertiles aleatorias (TERRAIN_R)
+        int numFertile = 10 + static_cast<int>(nextRand() % 7);
+        for (int f = 0; f < numFertile; ++f) {
+            int fx = 5 + static_cast<int>(nextRand() % (w - 10));
+            int fy = 4 + static_cast<int>(nextRand() % (h - 8));
+            int rad = 2 + static_cast<int>(nextRand() % 3);
+            for (int dy = -rad; dy <= rad; ++dy) {
+                for (int dx = -rad; dx <= rad; ++dx) {
+                    if (dx * dx + dy * dy <= rad * rad) {
+                        int nx = fx + dx, ny = fy + dy;
+                        if (inBounds(nx, ny) && currentGrid[index(nx, ny)].terrain == TERRAIN_H) {
+                            currentGrid[index(nx, ny)].terrain = TERRAIN_R;
+                            currentGrid[index(nx, ny)].growthFactor = 112;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Barajar cuadrantes para los 4 bots
+        int qx[4] = { 14, w - 15, 14, w - 15 };
+        int qy[4] = { 11, 11, h - 12, h - 12 };
+        int order[4] = { 0, 1, 2, 3 };
+        for (int i = 3; i > 0; --i) {
+            int j = static_cast<int>(nextRand() % static_cast<uint32_t>(i + 1));
+            int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+        }
+
+        // 4 perfiles diferenciados de bot: Expansivo, Defensivo, Industrial Blindado, Oportunista
+        const int frictions[4] = { 85, 135, 115, 95 };
+        const int regens[4]    = { 440, 390, 410, 460 };
+        const int defenses[4]  = { 950, 1280, 1050, 1020 };
+        const int treas[4]     = { 160, 180, 260, 200 };
+
+        for (int k = 0; k < 4; ++k) {
+            uint16_t t = static_cast<uint16_t>(k + 1);
+            teamConfigs[t].active = true;
+            teamConfigs[t].isAI = true;
+            teamConfigs[t].autoCityFounding = true;
+            teamConfigs[t].organicExpansion = true;
+            teamConfigs[t].maxAreaLimit = 0;
+            teamConfigs[t].expansionFrictionFP = frictions[k];
+            teamConfigs[t].troopRegenFP = regens[k];
+            teamConfigs[t].defenseMultFP = defenses[k];
+            if (t < teamTreasuryFP.size()) teamTreasuryFP[t] = FP_ONE * treas[k];
+            if (t < teamPostures.size()) teamPostures[t] = 1;
+            if (t < teamTankResearched.size()) teamTankResearched[t] = (k == 2) ? 1 : 0;
+
+            int q = order[k];
+            int cx = qx[q] + static_cast<int>(nextRand() % 7) - 3;
+            int cy = qy[q] + static_cast<int>(nextRand() % 5) - 2;
+            if (cx < 6) cx = 6; if (cx > w - 7) cx = w - 7;
+            if (cy < 6) cy = 6; if (cy > h - 7) cy = h - 7;
+
+            // Despejar zona habitable alrededor de la capital
+            for (int dy = -5; dy <= 5; ++dy) {
+                for (int dx = -5; dx <= 5; ++dx) {
+                    if (dx * dx + dy * dy <= 28 && inBounds(cx + dx, cy + dy)) {
+                        int idx = index(cx + dx, cy + dy);
+                        if (currentGrid[idx].terrain == TERRAIN_N) {
+                            currentGrid[idx].terrain = TERRAIN_H;
+                            currentGrid[idx].growthFactor = 72;
+                        }
+                    }
+                }
+            }
+
+            // Sembrar territorio inicial 5x5 con capital central
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    int idx = index(cx + dx, cy + dy);
+                    Cell& c = currentGrid[idx];
+                    bool isCorner = (absInt(dx) == 2 && absInt(dy) == 2);
+                    if (dx == 0 && dy == 0) {
+                        c.terrain = TERRAIN_C;
+                    } else if (k == 1 && isCorner) {
+                        c.terrain = TERRAIN_F;
+                        c.col.fortifyTimer = 180;
+                    } else {
+                        c.terrain = TERRAIN_H;
+                    }
+                    c.col.teamId = t;
+                    c.col.localTroopsFP = (dx == 0 && dy == 0) ? (FP_ONE * 7) : (FP_ONE * 4);
+                }
+            }
+        }
+
+        chunksDirty = true;
+        computeTopologyAndTelemetry(false);
+        rebuildActiveSet();
+        rebuildExportBuffers();
+        updateAllVisuals();
     }
 
     void loadTutorialLevel() {

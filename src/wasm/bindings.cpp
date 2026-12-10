@@ -10,6 +10,7 @@ EMSCRIPTEN_KEEPALIVE void init_xor(int a, int b) { g_world.loadXorGate(a != 0, b
 EMSCRIPTEN_KEEPALIVE void init_blank_map(int w, int h) { g_world.initBlankMap(w, h); }
 EMSCRIPTEN_KEEPALIVE void init_campaign_level(int level) { g_world.loadCampaignLevel(level); }
 EMSCRIPTEN_KEEPALIVE void init_tutorial() { g_world.loadTutorialLevel(); }
+EMSCRIPTEN_KEEPALIVE void init_menu_demo_4bots(uint32_t seed) { g_world.loadMenuDemo4Bots(seed); }
 EMSCRIPTEN_KEEPALIVE int get_tutorial_phase() { return g_world.getTutorialPhase(); }
 EMSCRIPTEN_KEEPALIVE void set_tutorial_phase(int p) { g_world.setTutorialPhase(p); }
 EMSCRIPTEN_KEEPALIVE int poll_tutorial_pause() { return g_world.pollTutorialPause(); }
@@ -56,6 +57,9 @@ EMSCRIPTEN_KEEPALIVE int get_team_demob_cooldown(int teamId) { return g_world.ge
 EMSCRIPTEN_KEEPALIVE int cmd_emergency_demobilize(int teamId) { return g_world.cmdEmergencyDemobilize(teamId) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int get_team_req_cooldown(int teamId) { return g_world.getTeamReqCooldown(teamId); }
 EMSCRIPTEN_KEEPALIVE int cmd_national_requisition(int teamId) { return g_world.cmdNationalRequisition(teamId) ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE void restore_session_meta(int modeCode, int campLv, uint32_t seedVal, int savedTick, float treasuryVal, int hangarLv, int postureVal, int autoCityVal) {
+    g_world.restoreSessionMeta(modeCode, campLv, seedVal, savedTick, treasuryVal, hangarLv, postureVal, autoCityVal);
+}
 EMSCRIPTEN_KEEPALIVE void set_player_auto_city(int enabled) { g_world.setPlayerAutoCity(enabled != 0); }
 EMSCRIPTEN_KEEPALIVE int get_player_auto_city() { return g_world.getPlayerAutoCity() ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE void ensure_team_exists(int teamId) { g_world.ensureTeamExists(teamId); }
